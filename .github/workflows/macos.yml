@@ -52,3 +52,28 @@ jobs:
         with:
           name: mac-run-${{ matrix.runner }}
           path: mac-run/
+
+  app:
+    # Universal release .app (ad-hoc signed) for trying on the MacBook.
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: app-cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Build Tile Boss.app
+        run: tool/mac/build_app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TileBoss-mac
+          path: dist/mac/TileBoss-mac.zip

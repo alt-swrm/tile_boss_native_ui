@@ -48,7 +48,7 @@ tool/test_matrix.sh     # runs dist/tile-boss on Ubuntu 20.04 / 22.04 / 24.04 in
 ```
 
 Install from the tarball: `./install.sh` (to `~/.local`), or
-`sudo PREFIX=/usr/local ./install.sh`.
+`sudo ./install.sh` (to `/usr/local`); `PREFIX=...` picks another place.
 
 Settings and saved templates live in `~/.local/share/dev.tileboss.tile_boss`,
 the same place and format as the Flutter app, so both share them.

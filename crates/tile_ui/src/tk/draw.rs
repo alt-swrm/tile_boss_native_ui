@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-pub use super::gtk::draw::{Cr, Surface, content_size, drawing};
+pub use super::backend::draw::{Cr, Surface, content_size, drawing};
 
 /// RGBA colour, components 0..1.
 #[derive(Debug, Clone, Copy, PartialEq)]

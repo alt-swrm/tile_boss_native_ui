@@ -1,8 +1,8 @@
 //! A small toolkit-neutral widget layer.
 //!
 //! Pages are written once against these functions. The backend picks the
-//! native calls: `gtk` (GTK 3, GTK 4, libadwaita, loaded at runtime) today,
-//! an AppKit backend for macOS next. This module holds what all backends
+//! native calls: `gtk` (GTK 3, GTK 4, libadwaita, loaded at runtime) on
+//! Linux, `mac` (AppKit) on macOS. This module holds what all backends
 //! share: widget handle, enums, the menu model, the segmented control built
 //! from toggles, and drawing helpers.
 //!
@@ -12,8 +12,19 @@
 pub mod draw;
 pub mod input;
 
+#[cfg(not(target_os = "macos"))]
 mod gtk;
+#[cfg(not(target_os = "macos"))]
+use gtk as backend;
+#[cfg(not(target_os = "macos"))]
 pub use gtk::*;
+
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+use mac as backend;
+#[cfg(target_os = "macos")]
+pub use mac::*;
 
 /// A native widget handle (owned by its parent in the widget tree).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

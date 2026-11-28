@@ -131,6 +131,10 @@ impl Settings {
         if let Some(d) = std::env::var_os("TB_DATA_DIR") {
             return PathBuf::from(d);
         }
+        // The Flutter app's folder on macOS, so templates and settings are shared.
+        if cfg!(target_os = "macos") {
+            return home().join("Library/Application Support/dev.tileboss.tile-boss");
+        }
         let base = std::env::var_os("XDG_DATA_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)

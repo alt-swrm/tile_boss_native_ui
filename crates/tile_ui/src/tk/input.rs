@@ -1,7 +1,7 @@
 //! Input: modifier and key constants shared by the backends, and the
 //! backend's controllers (click, drag, scroll, motion, pinch, rotate, keys).
 
-pub use super::gtk::input::*;
+pub use super::backend::input::*;
 
 pub const SHIFT: u32 = 1;
 pub const CTRL: u32 = 4;

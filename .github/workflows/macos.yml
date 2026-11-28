@@ -7,7 +7,8 @@ on:
 
 jobs:
   test:
-    # Toolkit-free tests on Intel and Apple Silicon. macos-13 (Ventura) and
+    # Tests, then the AppKit app: build, Mach-O check, scripted run with
+    # screenshots (uploaded as artifacts), on Intel and Apple Silicon. macos-13 (Ventura) and
     # macos-14 are gone from GitHub; the Ventura 13.x check runs on the
     # MacBook, builds target 13.0 (MACOSX_DEPLOYMENT_TARGET).
     strategy:
@@ -40,3 +41,32 @@ jobs:
           key: ${{ matrix.runner }}-cargo-${{ hashFiles('Cargo.lock') }}
       - name: Tests (core and toolkit-free UI model)
         run: cargo test --locked -p tile_core -p tile_ui
+      - name: Build (debug)
+        run: cargo build --locked
+      - name: Mach-O check (minos 13.0, system libraries only)
+        run: tool/mac/check_macho.sh target/debug/tile-boss
+      - name: Scripted run with screenshots
+        run: |
+          out=$PWD/mac-run
+          mkdir -p "$out"
+          photo=$PWD/tests/fixtures/photo.jpg
+          script="open:$photo;wait:800;shot:$out/1-photos.png"
+          script="$script;tab:album;wait:500;shot:$out/2-album.png"
+          script="$script;tab:spreads;select:L-c1-r1,L-c1-r2;assign;wait:500;shot:$out/3-spreads.png"
+          script="$script;export:$out/export;wait:300;shot:$out/4-after-export.png"
+          script="$script;prefs;wait:600;shot:$out/5-prefs.png;quit"
+          set +e
+          TB_DATA_DIR=$RUNNER_TEMP/tb-data TB_SCRIPT="$script" \
+            perl -e 'alarm shift; exec @ARGV' 150 target/debug/tile-boss 2>&1 | tee "$out/run.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          ls -la "$out" "$out/export" || true
+          echo "exit status: $status"
+          test "$status" = 0
+          test "$(find "$out/export" -name '*.jpg' | wc -l | tr -d ' ')" = 2
+          test -s "$out/3-spreads.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-run-${{ matrix.runner }}
+          path: mac-run/

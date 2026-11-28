@@ -70,6 +70,7 @@ pub fn draw_view(v: &TkView) {
         NSColor::separatorColor().setStroke();
         p.stroke();
         // Row separators.
+        NSColor::separatorColor().setFill();
         let kids = layout::children(w, false);
         for c in kids.iter().skip(1) {
             let y = super::view(*c).frame().origin.y;

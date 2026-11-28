@@ -17,9 +17,64 @@ gdl = { path = "../gdl" }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
 objc2-foundation = "0.3.2"
-objc2-app-kit = "0.3.2"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "block2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "std",
+    "NSAlert",
+    "NSAppearance",
+    "NSApplication",
+    "NSAttributedString",
+    "NSBezierPath",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSButtonCell",
+    "NSCell",
+    "NSClipView",
+    "NSColor",
+    "NSControl",
+    "NSCursor",
+    "NSEvent",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSImageView",
+    "NSLayoutConstraint",
+    "NSMenu",
+    "NSMenuItem",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSParagraphStyle",
+    "NSPopUpButton",
+    "NSPopover",
+    "NSProgressIndicator",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSSavePanel",
+    "NSScrollView",
+    "NSSegmentedControl",
+    "NSSlider",
+    "NSSplitView",
+    "NSStepper",
+    "NSStringDrawing",
+    "NSSwitch",
+    "NSText",
+    "NSTextField",
+    "NSTextView",
+    "NSToolbar",
+    "NSToolbarItem",
+    "NSTrackingArea",
+    "NSView",
+    "NSViewController",
+    "NSWindow",
+    "NSWorkspace",
+] }
 objc2-core-foundation = "0.3.2"
-objc2-core-graphics = "0.3.2"
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "objc2", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage", "CGPath"] }
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
 

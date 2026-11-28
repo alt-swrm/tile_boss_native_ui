@@ -12,8 +12,8 @@ use std::cell::Cell;
 use objc2::rc::Retained;
 use objc2::{ClassType, MainThreadMarker, Message};
 use objc2_app_kit::{
-    NSApplication, NSImageView, NSProgressIndicator, NSScrollView, NSSlider, NSSplitView,
-    NSTextField, NSView,
+    NSApplication, NSControl, NSImageView, NSProgressIndicator, NSScrollView, NSSlider,
+    NSSplitView, NSTextField, NSView,
 };
 use objc2_foundation::NSObjectProtocol;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -275,7 +275,7 @@ fn leaf_width(w: W) -> (f64, f64) {
         };
         return (min, nat.max(min));
     }
-    let s = v.intrinsicContentSize();
+    let s = control_size(v);
     if s.width > 0.0 {
         return (s.width, s.width);
     }
@@ -307,7 +307,7 @@ fn leaf_height(w: W, width: f64) -> (f64, f64) {
             .ceil();
         return (h, h);
     }
-    let s = v.intrinsicContentSize();
+    let s = control_size(v);
     if s.height > 0.0 {
         return (s.height, s.height);
     }
@@ -319,6 +319,32 @@ fn leaf_height(w: W, width: f64) -> (f64, f64) {
         v.fittingSize().height.max(0.0)
     };
     (n.min(20.0), n)
+}
+
+/// Intrinsic size; for text buttons, pop-ups and segmented controls at
+/// least what their cell needs (macOS 15 reports less, titles truncate).
+fn control_size(v: &NSView) -> NSSize {
+    let s = v.intrinsicContentSize();
+    if v.isKindOfClass(NSSlider::class()) {
+        return s;
+    }
+    match v.downcast_ref::<NSControl>().and_then(|c| c.cell()) {
+        Some(cell) => {
+            let c = cell.cellSize();
+            let w = if s.width > 0.0 {
+                s.width.max(c.width.ceil())
+            } else {
+                s.width
+            };
+            let h = if s.height > 0.0 {
+                s.height.max(c.height.ceil())
+            } else {
+                s.height
+            };
+            NSSize::new(w, h)
+        }
+        None => s,
+    }
 }
 
 fn big(w: f64) -> NSRect {

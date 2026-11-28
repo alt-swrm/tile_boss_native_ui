@@ -76,6 +76,9 @@ thread_local! {
     /// Modifiers of the last pointer event handled here (GTK's "current
     /// event state"; also right for synthetic events).
     static MODS: Cell<Option<u32>> = const { Cell::new(None) };
+    /// Window point used instead of the event's (synthetic scrolls that
+    /// AppKit placed elsewhere).
+    static AT: Cell<Option<NSPoint>> = const { Cell::new(None) };
 }
 
 /// Current modifier state (Shift / Ctrl (= ⌘) / Alt (= ⌥) bits).
@@ -87,7 +90,7 @@ pub fn mods(_controller: P) -> u32 {
 /// Pointer position of `e` in `v`; also records the event's modifiers.
 fn loc(v: &TkView, e: &NSEvent) -> (f64, f64) {
     MODS.set(Some(mods_of(e.modifierFlags())));
-    let p = v.convertPoint_fromView(e.locationInWindow(), None);
+    let p = v.convertPoint_fromView(AT.get().unwrap_or_else(|| e.locationInWindow()), None);
     (p.x, p.y)
 }
 
@@ -620,7 +623,38 @@ pub fn simulate(w: W, s: Sim) -> bool {
             let Some(ev) = NSEvent::eventWithCGEvent(&e) else {
                 return false;
             };
-            win.sendEvent(&ev);
+            let want = at(x, y);
+            let got = ev.locationInWindow();
+            if ev.windowNumber() == win.windowNumber()
+                && (got.x - want.x).abs() < 1.0
+                && (got.y - want.y).abs() < 1.0
+            {
+                win.sendEvent(&ev);
+            } else {
+                // Seen on the Intel runner: the converted event lands
+                // elsewhere. Deliver it to the view under the point.
+                eprintln!(
+                    "simulate: scroll event at window {} ({:.0}, {:.0}), want {} ({:.0}, {:.0}); direct",
+                    ev.windowNumber(),
+                    got.x,
+                    got.y,
+                    win.windowNumber(),
+                    want.x,
+                    want.y
+                );
+                let Some(content) = win.contentView() else {
+                    return false;
+                };
+                let Some(sup) = (unsafe { content.superview() }) else {
+                    return false;
+                };
+                let Some(hit) = content.hitTest(sup.convertPoint_fromView(want, None)) else {
+                    return false;
+                };
+                AT.set(Some(want));
+                hit.scrollWheel(&ev);
+                AT.set(None);
+            }
         }
     }
     true

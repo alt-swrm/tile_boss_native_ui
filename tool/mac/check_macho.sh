@@ -7,7 +7,8 @@ fail=0
 echo "== $bin"
 file "$bin"
 otool -L "$bin"
-bad=$(otool -L "$bin" | tail -n +2 | awk '{print $1}' |
+# Library lines start with a tab; the others name the file / arch slice.
+bad=$(otool -L "$bin" | awk '/^\t/{print $1}' |
   grep -vE '^(/usr/lib/|/System/Library/Frameworks/)' || true)
 if [ -n "$bad" ]; then
   echo "FAIL: non-system libraries:"; echo "$bad"; fail=1

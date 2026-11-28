@@ -1,7 +1,9 @@
 #!/bin/bash
-# Universal (x86_64 + arm64) release build as "Tile Boss.app", ad-hoc
-# signed, zipped: dist/mac/TileBoss-mac.zip. Runs on macOS (CI).
-# First Launch on the Mac: xattr -dr com.apple.quarantine "Tile Boss.app".
+# Universal (x86_64 + arm64) release build as "Tile Boss.app" with icon,
+# ad-hoc signed, as dist/mac/TileBoss-<version>-mac.dmg (drag to
+# Applications) and TileBoss-mac.zip. Runs on macOS (CI).
+# First launch on the Mac: xattr -dr com.apple.quarantine "Tile Boss.app"
+# (or right-click → Open), as the app is not notarized.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
@@ -12,7 +14,15 @@ for t in x86_64-apple-darwin aarch64-apple-darwin; do
 done
 out=dist/mac
 app="$out/Tile Boss.app"
-rm -rf "$out"; mkdir -p "$app/Contents/MacOS"
+rm -rf "$out"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+# Icon: the Flutter Mac app's icon set (data/mac/icon) → AppIcon.icns.
+set_dir="$out/AppIcon.iconset"; mkdir -p "$set_dir"
+for s in 16 32 128 256 512; do
+  cp "data/mac/icon/app_icon_$s.png" "$set_dir/icon_${s}x${s}.png"
+  cp "data/mac/icon/app_icon_$((s * 2)).png" "$set_dir/icon_${s}x${s}@2x.png"
+done
+iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$set_dir"
+rm -rf "$set_dir"
 lipo -create -output "$app/Contents/MacOS/tile-boss" \
   target/x86_64-apple-darwin/release/tile-boss target/aarch64-apple-darwin/release/tile-boss
 cat >"$app/Contents/Info.plist" <<PLIST
@@ -25,6 +35,10 @@ cat >"$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>dev.tileboss.TileBoss</string>
   <key>CFBundleExecutable</key><string>tile-boss</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright 2026 alt-swrm. Apache-2.0.</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
@@ -39,5 +53,16 @@ cat >"$app/Contents/Info.plist" <<PLIST
 PLIST
 codesign --force --deep -s - "$app"
 tool/mac/check_macho.sh "$app/Contents/MacOS/tile-boss"
+plutil -lint "$app/Contents/Info.plist"
+codesign --verify --strict --verbose=2 "$app"
 (cd "$out" && ditto -c -k --keepParent "Tile Boss.app" TileBoss-mac.zip)
+# Disk image: the app and an Applications link to drag it onto.
+stage="$out/dmg"; mkdir -p "$stage"
+cp -R "$app" "$stage/"
+ln -s /Applications "$stage/Applications"
+hdiutil create -quiet -volname "Tile Boss" -srcfolder "$stage" -fs HFS+ -format UDZO \
+  -ov "$out/TileBoss-$version-mac.dmg"
+rm -rf "$stage"
+hdiutil verify -quiet "$out/TileBoss-$version-mac.dmg"
+
 ls -l "$out"

@@ -53,6 +53,19 @@ Install from the tarball: `./install.sh` (to `~/.local`), or
 Settings and saved templates live in `~/.local/share/dev.tileboss.tile_boss`,
 the same place and format as the Flutter app, so both share them.
 
+### macOS
+
+Native AppKit build (macOS 13 Ventura or newer, Intel and Apple Silicon),
+made on CI by `tool/mac/build_app.sh`: the `TileBoss-mac` artifact of the
+macOS workflow holds `TileBoss-<ver>-mac.dmg` (drag Tile Boss to
+Applications) and a zip. The app is ad-hoc signed, not notarized: on first
+launch right-click → Open, or run
+`xattr -dr com.apple.quarantine "/Applications/Tile Boss.app"`.
+
+Settings and templates live in
+`~/Library/Application Support/dev.tileboss.tile-boss`, shared with the
+Flutter Mac app.
+
 ## License
 
 [Apache License 2.0](LICENSE). Free for any use, including commercial;

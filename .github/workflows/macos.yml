@@ -73,7 +73,16 @@ jobs:
           key: app-cargo-${{ hashFiles('Cargo.lock') }}
       - name: Build Tile Boss.app
         run: tool/mac/build_app.sh
+      - name: Launch the bundled app once
+        run: |
+          d=$(mktemp -d)
+          TB_DATA_DIR=$d TB_SCRIPT="wait:500;about;wait:500;shot:$PWD/dist/mac/launch.png;quit" \
+            perl -e 'alarm shift; exec @ARGV' 120 "dist/mac/Tile Boss.app/Contents/MacOS/tile-boss"
+          test -s dist/mac/launch.png
       - uses: actions/upload-artifact@v4
         with:
           name: TileBoss-mac
-          path: dist/mac/TileBoss-mac.zip
+          path: |
+            dist/mac/TileBoss-mac.zip
+            dist/mac/TileBoss-*-mac.dmg
+            dist/mac/launch.png

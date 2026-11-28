@@ -284,7 +284,17 @@ Plan as written:
 - Dark mode and accent colour from the system (`controlAccentColor`) for
   canvases.
 
-## M5. Packaging
+## M5. Packaging — ✅ done (2026-11-28)
+
+Status: `tool/mac/build_app.sh` (CI job `app`, artifact `TileBoss-mac`):
+universal release binary, `Tile Boss.app` with `AppIcon.icns` built by
+`iconutil` from the Flutter Mac app's icon PNGs (`data/mac/icon`),
+Info.plist (bundle id, minos 13.0, category, folder purpose strings),
+ad-hoc signature (verified), Mach-O check, `TileBoss-<version>-mac.dmg`
+(app + Applications link) and a zip. CI launches the bundled binary once.
+Not done: notarization (needs a paid Developer ID), DMG background art.
+
+Plan as written:
 
 - `Tile Boss.app`: `Info.plist` (bundle id `dev.tileboss.TileBoss` — not the
   Flutter app's, so both can coexist; `LSMinimumSystemVersion` 13.0; no App

@@ -224,7 +224,7 @@ no `NSTableView` source list (the tk list draws a sidebar-like selection).
 | progress, spinner, text view | `NSProgressIndicator` bar / spinning, `NSTextView` |
 | colour scheme | `NSApp.appearance` = aqua / darkAqua / nil (system) |
 
-## M3. Canvases and input — code done, macOS CI check pending
+## M3. Canvases and input — ✅ done (2026-11-28)
 
 Status: drawing (`Cr` on `CGContext`, bitmap `Surface`, NSString text)
 already came with M1. M3 added the input semantics GTK has and AppKit
@@ -243,7 +243,11 @@ doesn't:
   through `sendEvent:`; GTK: unsupported) and `TB_SCRIPT` steps `click`,
   `drag`, `scroll`, `placement`; `tool/mac/scripted_run.sh` checks that a
   drag, scroll, Shift+scroll and an Album Alt-drag each change the
-  placement.
+  placement. Passes on macOS 15 Intel / 15 arm / 26. On the Intel runner
+  the `CGEvent` scroll arrives without a window (at the real pointer), so
+  it is delivered to the view under the point directly (logged).
+- CI `app` job: `tool/mac/build_app.sh` → universal, ad-hoc signed
+  `Tile Boss.app` (artifact `TileBoss-mac`), a first cut of M5.
 
 Plan as written:
 

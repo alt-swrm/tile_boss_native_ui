@@ -1440,6 +1440,11 @@ fn system_prefers_dark() -> bool {
 }
 
 /// Whether the UI is currently dark (for canvas colours).
+/// System accent colour for canvases; GTK uses the Adwaita blue.
+pub fn accent() -> Option<crate::tk::draw::Rgba> {
+    None
+}
+
 pub fn is_dark() -> bool {
     if is_adw() {
         return unsafe {

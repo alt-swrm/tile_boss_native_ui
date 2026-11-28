@@ -127,3 +127,29 @@ pub struct Filter<'a> {
     pub name: &'a str,
     pub patterns: &'a [&'a str],
 }
+
+/// Lower-case extensions of a filter's `*.ext` patterns, without duplicates.
+pub fn filter_extensions(f: &Filter) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for e in f.patterns.iter().filter_map(|p| p.strip_prefix("*.")) {
+        let e = e.to_lowercase();
+        if !e.is_empty() && !e.contains(['*', '?', '[']) && !v.contains(&e) {
+            v.push(e);
+        }
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Filter, filter_extensions};
+
+    #[test]
+    fn extensions_of_filter() {
+        let f = Filter {
+            name: "Images",
+            patterns: &["*.jpg", "*.JPG", "*.heic", "*.HEIC", "*", "photo-*.png"],
+        };
+        assert_eq!(filter_extensions(&f), ["jpg", "heic"]);
+    }
+}

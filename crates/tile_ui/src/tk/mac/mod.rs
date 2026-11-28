@@ -1701,6 +1701,36 @@ pub fn set_scheme(s: Scheme) {
     };
     let a = name.and_then(NSAppearance::appearanceNamed);
     app.setAppearance(a.as_deref());
+    redraw_all();
+}
+
+/// The system accent colour (System Settings → Appearance), resolved for
+/// the app's current appearance, for canvases.
+pub fn accent() -> Option<crate::tk::draw::Rgba> {
+    let app = NSApplication::sharedApplication(mtm());
+    let out = std::cell::Cell::new(None);
+    let block = block2::RcBlock::new(|| {
+        out.set(
+            NSColor::controlAccentColor()
+                .colorUsingColorSpace(&objc2_app_kit::NSColorSpace::sRGBColorSpace())
+                .map(|c| {
+                    crate::tk::draw::Rgba(
+                        c.redComponent(),
+                        c.greenComponent(),
+                        c.blueComponent(),
+                        c.alphaComponent(),
+                    )
+                }),
+        )
+    });
+    app.effectiveAppearance()
+        .performAsCurrentDrawingAppearance(&block);
+    out.get()
+}
+
+/// Redraw every view (appearance or system colours changed).
+pub(crate) fn redraw_all() {
+    let app = NSApplication::sharedApplication(mtm());
     for w in app.windows().iter() {
         if let Some(c) = w.contentView() {
             for v in reg::subtree(&c) {

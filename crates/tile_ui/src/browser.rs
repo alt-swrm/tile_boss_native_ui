@@ -286,14 +286,19 @@ pub fn show(dir: Option<String>, multiple: bool, on_pick: impl Fn(Vec<String>) +
         }));
     });
 
-    // Keys: Backspace / Alt+Up = up, Ctrl+A = all, Enter = open, Esc = close.
+    // Keys: Backspace / Alt+Up / Ctrl+Up (⌘↑ on macOS) = up, Ctrl+Down (⌘↓)
+    // or Enter = open, Ctrl+A = all, Esc = close.
     let bb = b.clone();
     input::on_key(win, move |key, mods| {
         let key = input::lower(key);
         if key == input::KEY_ESCAPE {
             tk::close(win);
-        } else if key == input::KEY_BACKSPACE || (key == input::KEY_UP && mods & input::ALT != 0) {
+        } else if key == input::KEY_BACKSPACE
+            || (key == input::KEY_UP && mods & (input::ALT | input::CTRL) != 0)
+        {
             go_up(&bb);
+        } else if key == input::KEY_DOWN && mods & input::CTRL != 0 {
+            confirm(&bb, None);
         } else if key == 'a' as u32 && mods & input::CTRL != 0 {
             select_all(&bb);
         } else if key == input::KEY_RETURN {

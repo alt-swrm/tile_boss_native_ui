@@ -55,6 +55,20 @@ pub fn run(_app_id: &str, _name: &str, activate: impl Fn() + 'static) -> i32 {
     });
     let t = classes::target();
     app.setDelegate(Some(ProtocolObject::from_ref(&*t)));
+    // Accent / highlight colour changed in System Settings: canvases use it.
+    let block = block2::RcBlock::new(|_n: std::ptr::NonNull<objc2_foundation::NSNotification>| {
+        super::redraw_all()
+    });
+    let observer = unsafe {
+        objc2_foundation::NSNotificationCenter::defaultCenter()
+            .addObserverForName_object_queue_usingBlock(
+                Some(objc2_app_kit::NSSystemColorsDidChangeNotification),
+                None,
+                None,
+                &block,
+            )
+    };
+    std::mem::forget(observer);
     app.run();
     0
 }

@@ -37,7 +37,10 @@ mkdir -p "$data/dark"
 echo '{"themeMode": "dark"}' >"$data/dark/settings.json"
 s="open:$photo;wait:800;tab:spreads;select:L-c1-r1,L-c1-r2;assign;wait:500;shot:$out/7-dark-spreads.png"
 s+=";tab:album;wait:500;shot:$out/8-dark-album.png;prefs;wait:600;shot:$out/9-dark-prefs.png;quit"
+# Green system accent (CI runners are throwaway): canvas selections follow it.
+defaults write -g AppleAccentColor -int 3
 run dark "$data/dark" "$s" || fail=1
+defaults delete -g AppleAccentColor || true
 
 # Canvas input through AppKit (synthetic NSEvents): drag pans the photo,
 # scroll zooms, Shift+scroll rotates (the wheel arrives horizontal), click

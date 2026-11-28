@@ -90,8 +90,18 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Canvas colours for the current light/dark mode; the accent follows
+    /// the system's where the backend knows it (macOS).
     pub fn current() -> Palette {
-        if super::is_dark() {
+        let mut p = Palette::base(super::is_dark());
+        if let Some(a) = super::accent() {
+            p.accent = a;
+        }
+        p
+    }
+
+    fn base(dark: bool) -> Palette {
+        if dark {
             Palette {
                 dark: true,
                 bg: Rgba::hex(0x222226),

@@ -263,7 +263,18 @@ Plan as written:
   to selection, select all), ⌥ = Alt (freeform without snapping), ⇧ = Shift.
 - Album, Spreads and Photos canvases then work unchanged.
 
-## M4. Mac specifics
+## M4. Mac specifics — ✅ done (2026-11-28)
+
+Status: data dir, places and hidden `._*`/`.DS_Store` were already in
+place (`Settings::data_dir`, `tile_core::browse`); Delete/Backspace
+already removed the selection. Added: canvas accent from
+`controlAccentColor` (resolved for the app's appearance, redrawn on
+`NSSystemColorsDidChangeNotification`; GTK keeps the Adwaita blue), ⌘↑ /
+⌘↓ in the photo browser (Ctrl+Up/Down on Linux too), browser rows in the
+shortcuts window, `UTType` content types in open/save panels
+(`tk::filter_extensions`, unit-tested). CI's dark run uses a green accent.
+
+Plan as written:
 
 - Data dir `~/Library/Application Support/dev.tileboss.tile-boss` — the
   Flutter Mac app's folder, so templates/settings are shared.

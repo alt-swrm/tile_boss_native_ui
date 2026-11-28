@@ -205,7 +205,23 @@ pub fn shortcuts() {
         ("Zoom the photo", "Scroll wheel / pinch"),
         ("Rotate the photo", "Shift+scroll / two-finger rotate"),
         ("Move a freeform pocket without snapping", "Alt+drag"),
-        ("Preferences", "Ctrl+,"),
+        (
+            "Photo browser: parent folder",
+            if cfg!(target_os = "macos") {
+                "Ctrl+Up / Backspace"
+            } else {
+                "Alt+Up / Backspace"
+            },
+        ),
+        ("Photo browser: open selected", "Enter"),
+        (
+            if cfg!(target_os = "macos") {
+                "Settings"
+            } else {
+                "Preferences"
+            },
+            "Ctrl+,",
+        ),
         ("Quit", "Ctrl+Q"),
     ];
     let g = tk::group("", "");

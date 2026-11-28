@@ -6,7 +6,8 @@ use std::rc::Rc;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSSavePanel};
-use objc2_foundation::{NSArray, NSString, NSURL};
+use objc2_foundation::{NSArray, NSObjectProtocol, NSURL};
+use objc2_uniform_type_identifiers::UTType;
 
 use super::super::{Filter, W};
 use super::{mtm, ns, window_of};
@@ -17,24 +18,24 @@ fn set_dir(p: &NSSavePanel, initial: Option<&str>) {
     }
 }
 
-/// File name extensions of a filter ("*.jpg" → "jpg").
+/// Content types of a filter's extensions ("*.jpg" → public.jpeg); an
+/// unknown extension gets a dynamic type, so it still matches.
 fn set_filter(p: &NSSavePanel, filter: Option<&Filter>) {
     let Some(f) = filter else {
         return;
     };
-    let exts: Vec<Retained<NSString>> = f
-        .patterns
+    let types: Vec<Retained<UTType>> = crate::tk::filter_extensions(f)
         .iter()
-        .filter_map(|p| p.strip_prefix("*."))
-        .filter(|e| !e.contains('*'))
-        .map(ns)
-        .collect();
-    if exts.is_empty() {
-        return;
+        .filter_map(|e| UTType::typeWithFilenameExtension(&ns(e)))
+        .fold(Vec::new(), |mut v, t| {
+            if !v.iter().any(|x: &Retained<UTType>| x.isEqual(Some(&t))) {
+                v.push(t);
+            }
+            v
+        });
+    if !types.is_empty() {
+        p.setAllowedContentTypes(&NSArray::from_retained_slice(&types));
     }
-    // TODO(M4): UTType-based allowedContentTypes.
-    #[allow(deprecated)]
-    p.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&exts)));
 }
 
 fn path_of(u: &NSURL) -> Option<String> {

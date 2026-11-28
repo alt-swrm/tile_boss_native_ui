@@ -8,9 +8,9 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationDelegate, NSControlTextEditingDelegate, NSEvent, NSMenuItem,
-    NSSplitView, NSSplitViewDelegate, NSTextFieldDelegate, NSToolbar, NSToolbarDelegate,
-    NSToolbarItem, NSView, NSWindow, NSWindowDelegate,
+    NSApplication, NSApplicationDelegate, NSControlTextEditingDelegate, NSEvent, NSImageView,
+    NSMenuItem, NSSplitView, NSSplitViewDelegate, NSTextField, NSTextFieldDelegate, NSToolbar,
+    NSToolbarDelegate, NSToolbarItem, NSView, NSWindow, NSWindowDelegate,
 };
 use objc2_foundation::{
     NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
@@ -51,7 +51,19 @@ define_class!(
             if reg::get(w(self), |e| e.passthrough).unwrap_or(false) {
                 return std::ptr::null_mut();
             }
-            unsafe { msg_send![super(self), hitTest: p] }
+            let hit: *mut NSView = unsafe { msg_send![super(self), hitTest: p] };
+            // Static labels and images never take clicks: the tk view around
+            // them handles (or passes on) the click, as in GTK.
+            if !hit.is_null() {
+                let v = unsafe { &*hit };
+                let static_label = v
+                    .downcast_ref::<NSTextField>()
+                    .is_some_and(|t| !t.isEditable() && !t.isSelectable());
+                if static_label || v.downcast_ref::<NSImageView>().is_some() {
+                    return self as *const TkView as *mut NSView;
+                }
+            }
+            hit
         }
 
         #[unsafe(method(acceptsFirstResponder))]
@@ -172,6 +184,11 @@ define_class!(
             }
         }
 
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, e: &NSEvent) -> bool {
+            shell::extra_key(e) || unsafe { msg_send![super(self), performKeyEquivalent: e] }
+        }
+
         #[unsafe(method(canBecomeKeyWindow))]
         fn can_become_key(&self) -> bool {
             true
@@ -246,21 +263,21 @@ define_class!(
         #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
         fn toolbar_item(
             &self,
-            _toolbar: &NSToolbar,
+            toolbar: &NSToolbar,
             id: &NSString,
             _flag: bool,
         ) -> Option<Retained<NSToolbarItem>> {
-            shell::toolbar_item(&id.to_string())
+            shell::toolbar_item(&toolbar.identifier().to_string(), &id.to_string())
         }
 
         #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
-        fn toolbar_default(&self, _toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
-            shell::toolbar_ids()
+        fn toolbar_default(&self, toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
+            shell::toolbar_ids(&toolbar.identifier().to_string())
         }
 
         #[unsafe(method_id(toolbarAllowedItemIdentifiers:))]
-        fn toolbar_allowed(&self, _toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
-            shell::toolbar_ids()
+        fn toolbar_allowed(&self, toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
+            shell::toolbar_ids(&toolbar.identifier().to_string())
         }
     }
 );

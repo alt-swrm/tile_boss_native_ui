@@ -19,6 +19,7 @@
 //! | `browser:DIR` | open the built-in photo browser at DIR |
 //! | `prefs` | open preferences |
 //! | `about` | open the about dialog |
+//! | `shortcuts` | open the keyboard shortcuts window |
 //! | `shot:PATH` | screenshot the active window to PATH (PNG) |
 //! | `save:PATH` | save the project |
 //! | `quit` | quit |
@@ -105,6 +106,7 @@ fn next() {
         }),
         "prefs" => crate::prefs::show(),
         "about" => crate::actions::about(),
+        "shortcuts" => crate::actions::shortcuts(),
         "shot" => screenshot(arg),
         "save" => {
             a.st.borrow_mut().project_path = Some(arg.to_string());

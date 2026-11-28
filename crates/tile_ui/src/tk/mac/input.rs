@@ -216,7 +216,7 @@ pub(super) fn mouse_down(v: &TkView, e: &NSEvent, button: u32) -> bool {
         c(n, x, y, button, m);
     }
     if clicks.is_empty() && drags.is_empty() {
-        return select_row(w) || focusable;
+        return super::activate_row(w) || select_row(w) || focusable;
     }
     true
 }

@@ -280,10 +280,14 @@ fn activate() {
     let photos = crate::photos::page();
     let album = crate::template::page();
     let spreads = crate::spreads::page();
-    let undo = tk::icon_button("edit-undo-symbolic", "Undo (Ctrl+Z)", crate::actions::undo);
+    let undo = tk::icon_button(
+        "edit-undo-symbolic",
+        &tk::input::keys("Undo (Ctrl+Z)"),
+        crate::actions::undo,
+    );
     let redo = tk::icon_button(
         "edit-redo-symbolic",
-        "Redo (Ctrl+Shift+Z)",
+        &tk::input::keys("Redo (Ctrl+Shift+Z)"),
         crate::actions::redo,
     );
     let menu = tk::Menu::new()

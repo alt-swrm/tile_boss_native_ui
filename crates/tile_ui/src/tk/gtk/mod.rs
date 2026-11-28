@@ -14,7 +14,7 @@ use gdl::{P, adw, cs, gtk, gtk3, gtk4, is_adw, is_gtk4};
 
 pub use gdl::quietly;
 
-use super::{Align, Appearance, Menu, MenuEntry, Scheme, W};
+use super::{Align, Appearance, Menu, MenuEntry, Scheme, Segmented, W};
 use super::{HORIZONTAL, POLICY_AUTOMATIC, POLICY_NEVER, VERTICAL};
 
 /// How `add` puts a child into a container (stored on the container).
@@ -1911,4 +1911,48 @@ pub fn in_view(s: W, content: W, child: W, margin: f64) -> bool {
 /// Call `f` when `w` is destroyed.
 pub fn on_widget_destroy(w: W, f: impl Fn() + 'static) {
     gdl::on(w.0, "destroy", f);
+}
+
+// --- Segmented control ------------------------------------------------------------
+
+/// Linked toggle buttons, one active at a time.
+pub(crate) fn segmented(items: &[&str], selected: usize, f: impl Fn(usize) + 'static) -> Segmented {
+    let row = linked();
+    let f = std::rc::Rc::new(f);
+    let buttons: std::rc::Rc<std::cell::RefCell<Vec<W>>> = Default::default();
+    for (i, it) in items.iter().enumerate() {
+        let f = f.clone();
+        let bs = buttons.clone();
+        let b = toggle(it, i == selected, move |on| {
+            let bs = bs.borrow();
+            if on {
+                quietly(|| {
+                    for (j, b) in bs.iter().enumerate() {
+                        if j != i {
+                            set_toggle(*b, false);
+                        }
+                    }
+                });
+                f(i);
+            } else {
+                // Clicking the active one keeps it active.
+                quietly(|| set_toggle(bs[i], true));
+            }
+        });
+        add(row, b);
+        buttons.borrow_mut().push(b);
+    }
+    let list = buttons.borrow().clone();
+    Segmented {
+        widget: row,
+        buttons: list,
+    }
+}
+
+pub(crate) fn segmented_set(s: &Segmented, i: usize) {
+    quietly(|| {
+        for (j, b) in s.buttons.iter().enumerate() {
+            set_toggle(*b, j == i);
+        }
+    })
 }

@@ -102,52 +102,23 @@ impl Menu {
     }
 }
 
-/// Mutually exclusive toggle buttons (a segmented control).
+/// Mutually exclusive choices (a segmented control): linked toggle buttons
+/// on GTK, `NSSegmentedControl` on macOS.
 pub struct Segmented {
     pub widget: W,
+    /// The toggle buttons (GTK backend only).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     buttons: Vec<W>,
 }
 
 impl Segmented {
     pub fn new(items: &[&str], selected: usize, f: impl Fn(usize) + 'static) -> Segmented {
-        let row = linked();
-        let f = std::rc::Rc::new(f);
-        let buttons: std::rc::Rc<std::cell::RefCell<Vec<W>>> = Default::default();
-        for (i, it) in items.iter().enumerate() {
-            let f = f.clone();
-            let bs = buttons.clone();
-            let b = toggle(it, i == selected, move |on| {
-                let bs = bs.borrow();
-                if on {
-                    quietly(|| {
-                        for (j, b) in bs.iter().enumerate() {
-                            if j != i {
-                                set_toggle(*b, false);
-                            }
-                        }
-                    });
-                    f(i);
-                } else {
-                    // Clicking the active one keeps it active.
-                    quietly(|| set_toggle(bs[i], true));
-                }
-            });
-            add(row, b);
-            buttons.borrow_mut().push(b);
-        }
-        let list = buttons.borrow().clone();
-        Segmented {
-            widget: row,
-            buttons: list,
-        }
+        backend::segmented(items, selected, f)
     }
 
+    /// Select item `i` (without calling the callback).
     pub fn set(&self, i: usize) {
-        quietly(|| {
-            for (j, b) in self.buttons.iter().enumerate() {
-                set_toggle(*b, j == i);
-            }
-        })
+        backend::segmented_set(self, i)
     }
 }
 

@@ -128,6 +128,10 @@ pub struct Entry {
     pub num: [f64; 5],
     /// The registry holds a retain on this object.
     owned: bool,
+    /// Action rows: the control a click on the row toggles.
+    pub activates: usize,
+    /// Scales: values with a tick mark.
+    pub marks: Vec<f64>,
     /// Paned: initial position applied.
     pub applied: bool,
 }

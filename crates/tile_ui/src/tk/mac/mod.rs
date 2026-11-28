@@ -33,9 +33,10 @@ use objc2_app_kit::{
     NSFontWeightRegular, NSForegroundColorAttributeName, NSImage, NSImageScaling,
     NSImageSymbolConfiguration, NSImageView, NSLineBreakMode, NSMenu, NSMenuItem, NSPopUpButton,
     NSPopover, NSPopoverBehavior, NSProgressIndicator, NSProgressIndicatorStyle, NSScrollView,
-    NSSlider, NSSplitView, NSSplitViewDividerStyle, NSStepper, NSSwitch, NSTextAlignment,
-    NSTextField, NSTextView, NSView, NSViewBoundsDidChangeNotification, NSViewController, NSWindow,
-    NSWindowOrderingMode, NSWindowStyleMask,
+    NSSegmentSwitchTracking, NSSegmentedControl, NSSlider, NSSplitView, NSSplitViewDividerStyle,
+    NSStepper, NSSwitch, NSTextAlignment, NSTextField, NSTextView, NSView,
+    NSViewBoundsDidChangeNotification, NSViewController, NSWindow, NSWindowOrderingMode,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSMutableAttributedString,
@@ -43,8 +44,8 @@ use objc2_foundation::{
     NSString,
 };
 
-use super::{Align, Appearance, Menu, MenuEntry, Scheme, W};
-use super::{HORIZONTAL, POLICY_AUTOMATIC, POLICY_NEVER, VERTICAL};
+use super::{Align, Appearance, Menu, MenuEntry, Scheme, Segmented, W};
+use super::{POLICY_AUTOMATIC, POLICY_NEVER, VERTICAL};
 use classes::TkView;
 use reg::Kind;
 
@@ -687,7 +688,36 @@ pub fn row_prefix(row: W, w: W) {
 }
 
 /// Action row whose whole area activates `w` (a switch or check).
-pub fn row_activates(_row: W, _w: W) {}
+pub fn row_activates(row: W, w: W) {
+    reg::with(row, |e| e.activates = w.0 as usize);
+}
+
+/// A click on an action row: toggle its switch / check box.
+pub(crate) fn activate_row(row: W) -> bool {
+    let w = W(reg::get(row, |e| e.activates).unwrap_or(0) as *mut _);
+    if w.is_null() || !reg::props(w).sensitive {
+        return false;
+    }
+    let on = if let Some(s) = cast::<NSSwitch>(w) {
+        s.state() != NSControlStateValueOn
+    } else if let Some(b) = cast::<NSButton>(w) {
+        b.state() != NSControlStateValueOn
+    } else {
+        return false;
+    };
+    let v = if on {
+        NSControlStateValueOn
+    } else {
+        NSControlStateValueOff
+    };
+    if let Some(s) = cast::<NSSwitch>(w) {
+        s.setState(v);
+    } else if let Some(b) = cast::<NSButton>(w) {
+        b.setState(v);
+    }
+    reg::fire(w);
+    true
+}
 
 /// An action row with a switch.
 pub fn switch_row(title: &str, subtitle: &str, active: bool, f: impl Fn(bool) + 'static) -> (W, W) {
@@ -1332,9 +1362,31 @@ pub fn set_scale(s: W, v: f64) {
     }
 }
 
-/// A mark on a scale.
-// TODO(M2): NSSlider only has evenly spaced tick marks; draw our own.
-pub fn scale_mark(_s: W, _v: f64) {}
+/// A mark on a scale: NSSlider only has evenly spaced tick marks, so use
+/// the fewest that put one on every mark.
+pub fn scale_mark(s: W, v: f64) {
+    let Some(sl) = cast::<NSSlider>(s) else {
+        return;
+    };
+    let marks = reg::with(s, |e| {
+        e.marks.push(v);
+        e.marks.clone()
+    });
+    let (min, max) = (sl.minValue(), sl.maxValue());
+    if max <= min {
+        return;
+    }
+    let n = (1..=40).find(|n| {
+        marks.iter().all(|m| {
+            let k = (m - min) / (max - min) * *n as f64;
+            (k - k.round()).abs() < 1e-6
+        })
+    });
+    if let Some(n) = n {
+        sl.setNumberOfTickMarks(n + 1);
+        sl.setAllowsTickMarkValuesOnly(false);
+    }
+}
 
 pub fn entry(text: &str, placeholder: &str, f: impl Fn(String) + 'static) -> W {
     let e = NSTextField::textFieldWithString(&ns(text), mtm());
@@ -1747,17 +1799,14 @@ pub(crate) fn new_window(title: &str, width: f64, height: f64, root: W) -> W {
 /// A modal window (for the photo browser, preferences, dialogs) with a
 /// header row; returns (window, header, content box).
 pub fn modal_window(parent: W, title: &str, width: i32, height: i32) -> (W, W, W) {
-    let root = vbox(0);
+    // The header's widgets become the window's toolbar in `present`.
     let header = header_bar(None);
     let content = vbox(0).expand();
-    add(root, header);
-    add(root, separator(HORIZONTAL));
-    add(root, content);
-    let win = new_window(title, width as f64, height as f64, root);
+    let win = new_window(title, width as f64, height as f64, content);
     reg::with(win, |e| {
         e.num[0] = width as f64;
         e.num[1] = height as f64;
-        e.parts = vec![parent.0 as usize];
+        e.parts = vec![parent.0 as usize, header.0 as usize];
     });
     MODALS.with(|m| m.borrow_mut().push(win));
     (win, header, content)
@@ -1787,6 +1836,7 @@ pub fn present(win: W) {
         return;
     };
     if !nw.isVisible() {
+        header_toolbar(win, nw);
         let [w, h, ..] = reg::get(win, |e| e.num).unwrap_or_default();
         if let Some(root) = nw.contentView() {
             let rw = wp(&*root);
@@ -1818,6 +1868,45 @@ pub fn present(win: W) {
     layout::queue();
 }
 
+fn toolbar_id(win: W) -> String {
+    format!("window-{:x}", win.0 as usize)
+}
+
+/// Move the widgets of a modal window's header row into its toolbar
+/// (start items left, end items right), once.
+fn header_toolbar(win: W, nw: &NSWindow) {
+    let header = reg::part(win, 1);
+    if header.is_null() || reg::get(win, |e| e.applied).unwrap_or(true) {
+        return;
+    }
+    reg::with(win, |e| e.applied = true);
+    let start = layout::children(reg::part(header, 0), true);
+    let end = layout::children(reg::part(header, 1), true);
+    if start.is_empty() && end.is_empty() {
+        return;
+    }
+    let mut widgets: Vec<Option<W>> = Vec::new();
+    for c in start.iter().chain(&end) {
+        // The registry keeps them alive until the toolbar item holds them.
+        view(*c).removeFromSuperview();
+    }
+    // parts[2..]: toolbar widgets, destroyed with the window.
+    reg::with(win, |e| {
+        e.parts
+            .extend(start.iter().chain(&end).map(|c| c.0 as usize))
+    });
+    widgets.extend(start.into_iter().map(Some));
+    widgets.push(None);
+    widgets.extend(end.into_iter().map(Some));
+    shell::toolbar(
+        nw,
+        &toolbar_id(win),
+        &widgets,
+        None,
+        objc2_app_kit::NSWindowToolbarStyle::UnifiedCompact,
+    );
+}
+
 pub fn close(win: W) {
     if let Some(nw) = cast::<NSWindow>(win) {
         nw.close();
@@ -1840,6 +1929,7 @@ pub(crate) fn window_closed(win: W) {
     let hooks = reg::get(win, |e| e.destroy.clone()).unwrap_or_default();
     MODALS.with(|m| m.borrow_mut().retain(|w| *w != win));
     WINDOWS.with(|m| m.borrow_mut().retain(|w| *w != win));
+    shell::drop_toolbar(&toolbar_id(win));
     for h in hooks {
         h();
     }
@@ -1847,9 +1937,13 @@ pub(crate) fn window_closed(win: W) {
         return;
     };
     let root = nw.contentView().map(|c| wp(&*c));
+    let bar: Vec<W> = reg::get(win, |e| {
+        e.parts.iter().skip(2).map(|p| W(*p as *mut _)).collect()
+    })
+    .unwrap_or_default();
     sys::idle_local(move || {
-        if let Some(r) = root {
-            reg::destroy_tree(r);
+        for w in root.into_iter().chain(bar) {
+            reg::destroy_tree(w);
         }
         reg::forget(std::iter::once(win.0 as usize));
     });
@@ -2091,4 +2185,41 @@ pub fn in_view(s: W, _content: W, child: W, margin: f64) -> bool {
 /// Call `f` when `w` is destroyed.
 pub fn on_widget_destroy(w: W, f: impl Fn() + 'static) {
     reg::with(w, |e| e.destroy.push(Rc::new(f)));
+}
+
+// --- Segmented control ------------------------------------------------------------
+
+/// A native segmented control, one segment selected.
+pub(crate) fn segmented(items: &[&str], selected: usize, f: impl Fn(usize) + 'static) -> Segmented {
+    let labels: Vec<Retained<NSString>> = items.iter().map(|s| ns(s)).collect();
+    let t = target();
+    let seg = unsafe {
+        NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+            &NSArray::from_retained_slice(&labels),
+            NSSegmentSwitchTracking::SelectOne,
+            Some(&t),
+            Some(sel!(fire:)),
+            mtm(),
+        )
+    };
+    seg.setSelectedSegment(selected as isize);
+    let w = reg::own(seg, Kind::Leaf);
+    reg::with(w, |e| {
+        e.action = Some(Rc::new(move || {
+            let i = cast::<NSSegmentedControl>(w).map_or(-1, |s| s.selectedSegment());
+            if i >= 0 {
+                f(i as usize)
+            }
+        }))
+    });
+    Segmented {
+        widget: w,
+        buttons: Vec::new(),
+    }
+}
+
+pub(crate) fn segmented_set(s: &Segmented, i: usize) {
+    if let Some(seg) = cast::<NSSegmentedControl>(s.widget) {
+        seg.setSelectedSegment(i as isize);
+    }
 }

@@ -12,7 +12,7 @@ use objc2::{MainThreadOnly, Message, sel};
 use objc2_app_kit::{
     NSAboutPanelOptionApplicationName, NSAboutPanelOptionApplicationVersion,
     NSAboutPanelOptionCredits, NSAboutPanelOptionVersion, NSApplication,
-    NSApplicationActivationPolicy, NSEventModifierFlags, NSMenu, NSMenuItem,
+    NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSMenu, NSMenuItem,
     NSSegmentSwitchTracking, NSSegmentedControl, NSToolbar, NSToolbarDisplayMode,
     NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSWindow, NSWindowToolbarStyle,
 };
@@ -23,12 +23,20 @@ use super::{Menu, MenuEntry, W, cast, classes, layout, mtm, ns, view, wp};
 
 type Action = (String, Option<Rc<dyn Fn()>>);
 
+/// A window's toolbar: identifier, items, order (`None` = flexible space).
+struct Bar {
+    id: String,
+    items: Vec<(String, Retained<NSToolbarItem>)>,
+    order: Vec<Option<String>>,
+}
+
 thread_local! {
     /// Action slots: menu items carry the index as tag.
     static ACTIONS: RefCell<Vec<Action>> = const { RefCell::new(Vec::new()) };
+    static EXTRA: RefCell<Vec<(String, NSEventModifierFlags, isize)>> = const { RefCell::new(Vec::new()) };
     static ACCELS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
     static ITEMS: RefCell<Vec<(isize, Retained<NSMenuItem>)>> = const { RefCell::new(Vec::new()) };
-    static TOOLBAR: RefCell<Vec<(String, Retained<NSToolbarItem>)>> = const { RefCell::new(Vec::new()) };
+    static TOOLBARS: RefCell<Vec<Bar>> = const { RefCell::new(Vec::new()) };
 }
 
 fn app() -> Retained<NSApplication> {
@@ -121,14 +129,12 @@ pub(super) fn menu_action(tag: isize) {
     }
 }
 
-/// GTK accelerator (`<Primary><Shift>z`) → key equivalent on a menu item.
-fn set_key(it: &NSMenuItem, accel: &str) {
+/// GTK accelerator (`<Primary><Shift>z`) → (key equivalent, modifiers).
+fn parse_accel(accel: &str) -> Option<(String, NSEventModifierFlags)> {
     let mut mods = NSEventModifierFlags::empty();
     let mut rest = accel;
     while let Some(r) = rest.strip_prefix('<') {
-        let Some((m, r)) = r.split_once('>') else {
-            break;
-        };
+        let (m, r) = r.split_once('>')?;
         match m.to_lowercase().as_str() {
             "primary" | "control" | "ctrl" | "meta" => mods |= NSEventModifierFlags::Command,
             "shift" => mods |= NSEventModifierFlags::Shift,
@@ -148,10 +154,43 @@ fn set_key(it: &NSMenuItem, accel: &str) {
         "plus" => "+".to_string(),
         "minus" => "-".to_string(),
         k if k.chars().count() == 1 => k.to_lowercase(),
-        _ => return,
+        _ => return None,
     };
-    it.setKeyEquivalent(&ns(&key));
-    it.setKeyEquivalentModifierMask(mods);
+    Some((key, mods))
+}
+
+fn set_key(it: &NSMenuItem, accel: &str) {
+    if let Some((key, mods)) = parse_accel(accel) {
+        it.setKeyEquivalent(&ns(&key));
+        it.setKeyEquivalentModifierMask(mods);
+    }
+}
+
+/// Second and further accelerators of an action (⌘Y for redo): checked by
+/// the window before the menu bar.
+pub(super) fn extra_key(e: &NSEvent) -> bool {
+    let relevant = NSEventModifierFlags::Command
+        | NSEventModifierFlags::Shift
+        | NSEventModifierFlags::Option
+        | NSEventModifierFlags::Control;
+    let mods = e.modifierFlags() & relevant;
+    let Some(chars) = e.charactersIgnoringModifiers() else {
+        return false;
+    };
+    let chars = chars.to_string().to_lowercase();
+    let tag = EXTRA.with(|x| {
+        x.borrow()
+            .iter()
+            .find(|(k, m, _)| *k == chars && *m == mods)
+            .map(|x| x.2)
+    });
+    match tag {
+        Some(t) => {
+            menu_action(t);
+            true
+        }
+        None => false,
+    }
 }
 
 /// Register an application action (menus refer to it by name) with
@@ -162,7 +201,11 @@ pub fn action(name: &str, accels: &[&str], f: impl Fn() + 'static) {
     let Some(first) = accels.first() else {
         return;
     };
-    // TODO(M2): extra accelerators (Ctrl+Y for redo) as hidden menu items.
+    for a in &accels[1..] {
+        if let Some((k, m)) = parse_accel(a) {
+            EXTRA.with(|x| x.borrow_mut().push((k, m, tag)));
+        }
+    }
     ACCELS.with(|m| m.borrow_mut().insert(name.to_string(), first.to_string()));
     ITEMS.with(|items| {
         for (t, it) in items.borrow().iter() {
@@ -251,24 +294,15 @@ pub fn main_window(spec: MainWindow) -> Shell {
     let size = layout::natural_size(start, 400.0);
     view(start).setFrameSize(size);
     layout::layout_children(start);
-    let items = [("tb.start", wp(view(start))), ("tb.switch", segw)];
-    TOOLBAR.with(|tb| {
-        for (id, w) in items {
-            let it = NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(mtm()), &ns(id));
-            it.setView(Some(view(w)));
-            tb.borrow_mut().push((id.to_string(), it));
-        }
-    });
-    // `seg` stays alive through the toolbar item.
+    // `seg` stays alive through its toolbar item.
     std::mem::forget(seg);
-    let tb = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm()), &ns("main"));
-    tb.setDelegate(Some(ProtocolObject::from_ref(&*classes::target())));
-    tb.setDisplayMode(NSToolbarDisplayMode::IconOnly);
-    #[allow(deprecated)] // centeredItemIdentifiers needs macOS 13.0 as well; same thing
-    tb.setCenteredItemIdentifier(Some(&ns("tb.switch")));
-    tb.setAllowsUserCustomization(false);
-    nw.setToolbar(Some(&tb));
-    nw.setToolbarStyle(NSWindowToolbarStyle::Unified);
+    toolbar(
+        nw,
+        "main",
+        &[Some(wp(view(start))), None, Some(segw), None],
+        Some(1),
+        NSWindowToolbarStyle::Unified,
+    );
 
     build_menu_bar(&spec.menu);
     Shell {
@@ -278,19 +312,78 @@ pub fn main_window(spec: MainWindow) -> Shell {
     }
 }
 
-pub(super) fn toolbar_item(id: &str) -> Option<Retained<NSToolbarItem>> {
-    TOOLBAR.with(|tb| tb.borrow().iter().find(|x| x.0 == id).map(|x| x.1.clone()))
+/// Give `win` a toolbar showing `widgets` (`None` = flexible space);
+/// item `centered` (index into `widgets`) sits in the middle.
+pub(super) fn toolbar(
+    win: &NSWindow,
+    id: &str,
+    widgets: &[Option<W>],
+    centered: Option<usize>,
+    style: NSWindowToolbarStyle,
+) {
+    let mut bar = Bar {
+        id: id.to_string(),
+        items: Vec::new(),
+        order: Vec::new(),
+    };
+    for (i, w) in widgets.iter().enumerate() {
+        let Some(w) = w else {
+            bar.order.push(None);
+            continue;
+        };
+        // Toolbar items take their size from the view's frame.
+        let size = layout::natural_size(*w, 600.0);
+        view(*w).setFrameSize(size);
+        layout::layout_children(*w);
+        let item_id = format!("{id}.{i}");
+        let it = NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(mtm()), &ns(&item_id));
+        it.setView(Some(view(*w)));
+        bar.items.push((item_id.clone(), it));
+        bar.order.push(Some(item_id));
+    }
+    let center = centered.and_then(|i| bar.order.get(i).cloned().flatten());
+    TOOLBARS.with(|t| t.borrow_mut().push(bar));
+    let tb = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm()), &ns(id));
+    tb.setDelegate(Some(ProtocolObject::from_ref(&*classes::target())));
+    tb.setDisplayMode(NSToolbarDisplayMode::IconOnly);
+    if let Some(c) = center {
+        #[allow(deprecated)] // centeredItemIdentifiers needs macOS 13 too; same thing
+        tb.setCenteredItemIdentifier(Some(&ns(&c)));
+    }
+    tb.setAllowsUserCustomization(false);
+    win.setToolbar(Some(&tb));
+    win.setToolbarStyle(style);
 }
 
-pub(super) fn toolbar_ids() -> Retained<NSArray<NSString>> {
+pub(super) fn toolbar_item(toolbar: &str, id: &str) -> Option<Retained<NSToolbarItem>> {
+    TOOLBARS.with(|t| {
+        t.borrow()
+            .iter()
+            .find(|b| b.id == toolbar)
+            .and_then(|b| b.items.iter().find(|x| x.0 == id).map(|x| x.1.clone()))
+    })
+}
+
+pub(super) fn toolbar_ids(toolbar: &str) -> Retained<NSArray<NSString>> {
     let flex = unsafe { NSToolbarFlexibleSpaceItemIdentifier };
-    let ids = [
-        ns("tb.start"),
-        flex.retain(),
-        ns("tb.switch"),
-        flex.retain(),
-    ];
+    let ids: Vec<Retained<NSString>> = TOOLBARS.with(|t| {
+        t.borrow()
+            .iter()
+            .find(|b| b.id == toolbar)
+            .map(|b| {
+                b.order
+                    .iter()
+                    .map(|o| o.as_deref().map_or_else(|| flex.retain(), ns))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
     NSArray::from_retained_slice(&ids)
+}
+
+/// Forget the toolbar items of a closed window.
+pub(super) fn drop_toolbar(id: &str) {
+    TOOLBARS.with(|t| t.borrow_mut().retain(|b| b.id != id));
 }
 
 fn submenu(bar: &NSMenu, title: &str, items: Vec<Retained<NSMenuItem>>) -> Retained<NSMenu> {
@@ -388,6 +481,7 @@ fn build_menu_bar(menu: &Menu) {
         &bar,
         "Window",
         vec![
+            std_item("Close", sel!(performClose:), "w", cmd),
             std_item("Minimize", sel!(performMiniaturize:), "m", cmd),
             std_item(
                 "Zoom",

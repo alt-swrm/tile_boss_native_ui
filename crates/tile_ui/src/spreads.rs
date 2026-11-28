@@ -105,7 +105,7 @@ pub fn page() -> W {
         .xalign(0.0)
         .ellipsize()
         .hexpand(true);
-    let hint = tk::label("Click pockets, then “Put photo here”. Drag to move a photo, scroll to zoom, Shift+scroll to rotate.")
+    let hint = tk::label(&input::keys("Click pockets, then “Put photo here”. Drag to move a photo, scroll to zoom, Shift+scroll to rotate."))
         .class("dim-label")
         .class("caption")
         .xalign(0.0)
@@ -583,7 +583,10 @@ fn strip() -> W {
 // --- Selection panel ---------------------------------------------------------------------
 
 fn selection_group() -> W {
-    let g = tk::group("Pockets", "Click a pocket; Shift/Ctrl+click adds more.");
+    let g = tk::group(
+        "Pockets",
+        &input::keys("Click a pocket; Shift/Ctrl+click adds more."),
+    );
     let title_row = tk::action_row("Select pockets", "");
     let all = tk::button("All", select_all).valign(Align::Center);
     let leftp = tk::button("Left", || {

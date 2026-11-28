@@ -674,7 +674,7 @@ fn update_selection(b: &B) {
         s.footer,
         &if count == 0 {
             if s.multiple {
-                "Click to select, Ctrl/Shift+click for more, double-click to open".to_string()
+                input::keys("Click to select, Ctrl/Shift+click for more, double-click to open")
             } else {
                 "Pick a photo".to_string()
             }

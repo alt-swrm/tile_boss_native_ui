@@ -191,7 +191,7 @@ pub fn about() {
     );
 }
 
-fn shortcuts() {
+pub fn shortcuts() {
     let rows = [
         ("Open photos", "Ctrl+O"),
         ("Open project", "Ctrl+Shift+O"),
@@ -211,7 +211,7 @@ fn shortcuts() {
     let g = tk::group("", "");
     for (what, keys) in rows {
         let r = tk::action_row(what, "");
-        tk::add(r, tk::label(keys).class("dim-label"));
+        tk::add(r, tk::label(&input::keys(keys)).class("dim-label"));
         tk::add(g, r);
     }
     let (win, _h, content) = tk::modal_window(app().window.get(), "Keyboard Shortcuts", 520, 620);

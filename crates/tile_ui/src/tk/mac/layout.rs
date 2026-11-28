@@ -425,9 +425,19 @@ pub fn place(w: W, x: f64, y: f64, sw: f64, sh: f64) {
         x += align_off(p.halign, aw - fw);
     }
     let mut fh = ah;
-    if p.valign != Align::Fill {
+    // Labels keep their text vertically centred (GTK's yalign 0.5);
+    // NSTextField would draw it at the top of a taller frame.
+    let static_label = view(w)
+        .downcast_ref::<NSTextField>()
+        .is_some_and(|t| !t.isEditable());
+    if p.valign != Align::Fill || static_label {
         fh = height(w, fw).1.min(ah);
-        y += align_off(p.valign, ah - fh);
+        let va = if p.valign == Align::Fill {
+            Align::Center
+        } else {
+            p.valign
+        };
+        y += align_off(va, ah - fh);
     }
     let r = NSRect::new(
         NSPoint::new(x.round(), y.round()),
@@ -551,10 +561,10 @@ fn flow_lines(f: W, width: f64) -> Vec<(Vec<(W, f64)>, f64)> {
     if homogeneous {
         let cell = sizes.iter().fold(0.0f64, |a, s| a.max(s.1)).max(1.0);
         let fit = ((width + col) / (cell + col)).floor() as usize;
+        // As GtkFlowBox: as many columns as fit, even with fewer children.
         let n = fit
             .max(min_line.max(1) as usize)
-            .min(max_line.max(1) as usize)
-            .min(kids.len());
+            .min(max_line.max(1) as usize);
         let iw = ((width - col * (n - 1) as f64) / n as f64).max(0.0);
         for chunk in kids.chunks(n) {
             let lh = max_pair(chunk.iter().map(|c| outer_height(*c, iw))).1;

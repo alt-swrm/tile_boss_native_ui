@@ -1,0 +1,45 @@
+name: Linux
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          rustup target add x86_64-apple-darwin
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Format, clippy, tests
+        run: tool/test_all.sh
+      - name: Clippy for macOS (type-check only, no SDK needed)
+        run: cargo clippy --locked --workspace --target x86_64-apple-darwin -- -D warnings
+
+  release:
+    # glibc 2.31 build in Docker, then the stock-Ubuntu runtime matrix.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release build
+        run: tool/build_release.sh
+      - name: Ubuntu 20.04 / 22.04 / 24.04
+        run: tool/test_matrix.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-release
+          path: |
+            dist/*.tar.gz
+            dist/matrix/

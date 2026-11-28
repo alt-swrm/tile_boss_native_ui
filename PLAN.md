@@ -94,3 +94,129 @@ templates, `lastTemplate`, projects).
 - aarch64 build (`ubuntu:20.04` arm64 image or cross linker).
 - AVIF (still "later" as in the Flutter plan).
 - A GtkGridView-based browser grid on GTK 4 for folders with many thousands of photos.
+
+---
+
+# macOS port — native AppKit (plan, 2026-11-28)
+
+Target: **macOS Ventura 13.7.8** on the Intel MacBook (x86_64); same
+binary also built for arm64 (universal `.app`, costs nothing in CI).
+Native AppKit UI, no GTK. Same trick as on Linux, Mac-style:
+
+| Linux | macOS |
+|---|---|
+| build against glibc 2.31 | `MACOSX_DEPLOYMENT_TARGET=13.0` (`LC_BUILD_VERSION minos 13.0`) |
+| only libc-family `NEEDED` | only `/usr/lib/libSystem`, `libobjc` and `/System/Library/Frameworks/*` (`otool -L` check, like `check_elf.sh`) |
+| optional symbols via `dlsym` | newer APIs via `respondsToSelector:` / availability checks (Ventura is the floor, so few) |
+| Rust code static | Rust code static (Apple has no static libSystem; that's the limit) |
+
+## M0. Seal the platform layer (Linux only, no behaviour change)
+
+Pages must not touch GTK. Today ~100 `gdl::` calls live outside `tk/`
+(app shell, actions, filedlg, export, browser, testing, prefs). Move them
+behind toolkit-neutral `tk` APIs:
+
+- `tk::sys` — `idle_once` (from threads), `idle_local`, `timeout`,
+  `timeout_once`, `cancel`, `open_uri`/`open_folder`, `quit`, toolkit
+  description for About/Preferences.
+- `tk::shell` — application start, main window, view switcher with named
+  pages, header/toolbar items, app menu model with actions + shortcuts,
+  key handler, title.
+- `tk::files` — open / save / folder dialogs (today `filedlg.rs`).
+- `tk::Image` (today `draw::Surface`) — from RGBA, scaled copy, PNG write,
+  offscreen drawing (`Image::draw(w, h, |cr| …)` for assembly maps).
+- Small helpers that pages call raw today: focus test, spin value, button
+  child content, scroll position / visibility of a child, progress pulse.
+
+Done when `grep gdl:: crates/tile_ui/src --exclude-dir=tk` is empty and the
+Ubuntu matrix still passes.
+
+## M1. Backend split + Mac CI skeleton
+
+- `tk/` = shared API & pure helpers (`W`, `Align`, `Rgba`, `Palette`,
+  `Menu`, `Segmented` logic, icon names) + `#[cfg]`-selected backend:
+  `tk/gtk/…` (current code) or `tk/mac/…`.
+- `gdl` becomes a Linux-only dependency; mac backend uses `objc2`,
+  `objc2-foundation`, `objc2-app-kit`, `objc2-core-graphics`,
+  `objc2-core-text`, `dispatch2` (all bind at link time to system
+  frameworks — fine on macOS, they're always there).
+- Every backend implements the same functions; CI checks both with
+  `cargo clippy --target x86_64-apple-darwin` (from Linux too, no SDK needed
+  to type-check) and a real build on a macOS runner.
+- GitHub Actions: `linux.yml` (fmt, clippy, tests, glibc-2.31 build, Docker
+  Ubuntu matrix) and `macos.yml` (tests, universal build, `.app`, scripted
+  run with screenshots uploaded as artifacts). Runner: Intel `macos-13`
+  (= Ventura) if GitHub still offers it, else `macos-14/15` with deployment
+  target 13.0 and the real check on the MacBook.
+
+## M2. AppKit widgets and window
+
+| tk | AppKit |
+|---|---|
+| main window, header bar, view switcher | `NSWindow` + unified `NSToolbar`: undo/redo items, centred `NSSegmentedControl` (Photos / Album / Spreads) |
+| app menu + accelerators | real Mac menu bar: Tile Boss (About, Settings… ⌘,, Quit ⌘Q), File (Open Photos ⌘O, Open Project ⇧⌘O, Save ⌘S, Save As ⇧⌘S), Edit (Undo ⌘Z, Redo ⇧⌘Z, Select All ⌘A), Window, Help |
+| vbox / hbox, expand, align, margins | `NSStackView` + hugging/compression priorities; fallback: own flex container (`define_class!` NSView doing GtkBox-style layout) — decided by a spike first |
+| label / markup | `NSTextField` label; markup subset → `NSAttributedString` |
+| button, icon button, primary | `NSButton` (SF Symbols via `imageWithSystemSymbolName:`; GNOME icon name → SF Symbol table), primary = default button / accent bezel |
+| toggle / Segmented / check / switch | `NSButton` push-on-off, `NSSegmentedControl`, checkbox, `NSSwitch` |
+| spin, scale, entry, dropdown | `NSTextField`+`NSStepper` (number formatter), `NSSlider`, `NSTextField`, `NSPopUpButton` |
+| scrolled, paned, frame, separator | `NSScrollView` (flipped document view), `NSSplitView`, `NSBox` |
+| group / action_row / *_row | System-Settings-style inset section: rounded `NSBox` with row stacks, title + secondary-text subtitle + trailing controls |
+| nav_list (browser places) | `NSTableView` source-list style |
+| flow / wrap_box | own wrapping container view (NSCollectionView is overkill) |
+| popover_button, menu_button | `NSButton` + `NSPopover`; `NSPopUpButton` pull-down / `NSMenu` |
+| status page, toast | stack with large SF Symbol; fading overlay label (no native toast) |
+| alert / message | `NSAlert` as sheet (`hasDestructiveAction`, accessory view for extra content) |
+| modal_window (browser, prefs, shortcuts, result) | sheets (`beginSheet:`) or panels; Preferences = Settings window (⌘,), About = `orderFrontStandardAboutPanel` with credits |
+| file dialogs | `NSOpenPanel` / `NSSavePanel` with `UTType`s |
+| progress, spinner, text view | `NSProgressIndicator` bar / spinning, `NSTextView` |
+| colour scheme | `NSApp.appearance` = aqua / darkAqua / nil (system) |
+
+## M3. Canvases and input
+
+- `Cr` on `CGContext` (flipped NSView, `drawRect:`): paths, rounded rects,
+  arcs, clip, dash, transforms, `CGContextDrawImage` with interpolation
+  quality, text via CoreText (`CTLine`).
+- `Image` = `CGImage` from premultiplied RGBA; PNG through the `image`
+  crate (no ImageIO needed).
+- Drawing-area input: `mouseDown/Dragged/Up` → click & drag callbacks,
+  `scrollWheel:` (precise deltas → smooth zoom), `magnifyWithEvent:` →
+  pinch zoom, `rotateWithEvent:` → rotate, tracking area → motion/hover,
+  `NSCursor` open/closed hand. Modifier mapping: ⌘ plays Ctrl's role (add
+  to selection, select all), ⌥ = Alt (freeform without snapping), ⇧ = Shift.
+- Album, Spreads and Photos canvases then work unchanged.
+
+## M4. Mac specifics
+
+- Data dir `~/Library/Application Support/dev.tileboss.tile-boss` — the
+  Flutter Mac app's folder, so templates/settings are shared.
+- Places (~/Pictures, ~/Desktop, ~/Downloads, `/Volumes`), hiding
+  `._*`/`.DS_Store`: already in `tile_core::browse`.
+- Backspace/Delete removes selection; ⌘↑ goes up in the browser.
+- Dark mode and accent colour from the system (`controlAccentColor`) for
+  canvases.
+
+## M5. Packaging
+
+- `Tile Boss.app`: `Info.plist` (bundle id `dev.tileboss.TileBoss` — not the
+  Flutter app's, so both can coexist; `LSMinimumSystemVersion` 13.0; no App
+  Sandbox, purpose strings for Desktop/Documents/Downloads/removable
+  volumes), `.icns` from `data/*.svg`, universal binary via `lipo`, ad-hoc
+  signature (`codesign -s -`), zipped as CI artifact. No notarization: on
+  the MacBook `xattr -dr com.apple.quarantine` or "Open Anyway", as before.
+- `tool/mac/check_macho.sh`: minos 13.0, only system dylibs/frameworks.
+
+## Testing
+
+- Model/core tests run on the Mac runner as well.
+- `TB_SCRIPT` runner works on macOS (screenshots via
+  `cacheDisplayInRect:` — own window, no screen-recording permission).
+  CI uploads the screenshots; final check on the MacBook (13.7.8).
+
+## Risks
+
+- Layout semantics (GTK expand vs Auto Layout) — spike in M2 before the
+  bulk of the widgets; own flex container as fallback.
+- GitHub retiring Intel/Ventura runners — then CI builds on newer macOS
+  with deployment target 13.0; runtime on 13.7.8 checked on the MacBook.
+- Grouped-row look has no direct AppKit widget; custom but small.

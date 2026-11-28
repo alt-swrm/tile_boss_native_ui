@@ -272,7 +272,11 @@ pub fn run() -> i32 {
     tk::shell::run(APP_ID, "Tile Boss", activate)
 }
 
+/// The app icon, also used when Tile Boss is not installed.
+const ICON_SVG: &[u8] = include_bytes!("../../../data/dev.tileboss.TileBoss.svg");
+
 fn activate() {
+    tk::shell::app_icon(APP_ID, ICON_SVG);
     let a = App::create();
     apply_theme(a.st.borrow().settings.theme);
     tk::load_css(crate::style::CSS);

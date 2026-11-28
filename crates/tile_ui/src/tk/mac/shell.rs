@@ -73,6 +73,9 @@ pub fn run(_app_id: &str, _name: &str, activate: impl Fn() + 'static) -> i32 {
     0
 }
 
+/// The app icon comes from the bundle (`AppIcon.icns`) on macOS.
+pub fn app_icon(_name: &str, _svg: &[u8]) {}
+
 pub fn quit() {
     app().terminate(None);
 }

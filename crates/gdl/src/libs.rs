@@ -429,6 +429,8 @@ dynlib! {
         fn gtk_event_controller_motion_new(w: P) -> P;
         fn gtk_event_controller_key_new(w: P) -> P;
         fn gtk_get_current_event_state(state: *mut u32) -> B;
+        fn gtk_icon_theme_get_default() -> P;
+        fn gtk_icon_theme_append_search_path(theme: P, path: S);
         fn gtk_file_chooser_get_files(c: P) -> *mut GSList;
         fn gtk_file_chooser_set_current_folder(c: P, folder: S) -> B;
         fn gtk_window_set_type_hint(w: P, hint: i32);
@@ -507,6 +509,8 @@ dynlib! {
         fn gtk_drop_down_get_selected(d: P) -> u32;
         fn gtk_style_context_add_provider_for_display(display: P, provider: P, priority: u32);
         fn gdk_display_get_default() -> P;
+        fn gtk_icon_theme_get_for_display(display: P) -> P;
+        fn gtk_icon_theme_add_search_path(theme: P, path: S);
         fn gtk_gesture_drag_new() -> P;
         fn gtk_gesture_click_new() -> P;
         fn gtk_gesture_zoom_new() -> P;

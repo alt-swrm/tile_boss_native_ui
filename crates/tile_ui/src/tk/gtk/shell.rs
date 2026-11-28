@@ -206,6 +206,43 @@ pub fn current_page(stack: W) -> String {
     }
 }
 
+/// Make the app icon `name` (SVG) available by name, also when the app is
+/// not installed (run from the tarball or `target/`): it is written to the
+/// user cache as an hicolor icon and that folder added to the icon theme.
+/// Call once the display is open (in `activate`).
+pub fn app_icon(name: &str, svg: &[u8]) {
+    let Some(base) = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".cache")))
+    else {
+        return;
+    };
+    let root = base.join("tile-boss").join("icons");
+    let dir = root.join("hicolor/scalable/apps");
+    let file = dir.join(format!("{name}.svg"));
+    if std::fs::read(&file).ok().as_deref() != Some(svg)
+        && (std::fs::create_dir_all(&dir).is_err() || std::fs::write(&file, svg).is_err())
+    {
+        return;
+    }
+    let path = cs(&root.to_string_lossy());
+    unsafe {
+        if is_gtk4() {
+            let display = gtk4::gdk_display_get_default();
+            if !display.is_null() {
+                let theme = gtk4::gtk_icon_theme_get_for_display(display);
+                gtk4::gtk_icon_theme_add_search_path(theme, path.as_ptr());
+            }
+        } else {
+            let theme = gtk3::gtk_icon_theme_get_default();
+            if !theme.is_null() {
+                gtk3::gtk_icon_theme_append_search_path(theme, path.as_ptr());
+            }
+        }
+    }
+}
+
 /// About information.
 pub struct About<'a> {
     pub name: &'a str,
@@ -244,7 +281,9 @@ pub fn about(parent: W, a: About) {
             return;
         }
     }
-    let info = super::label(a.details).xalign(0.0).class("dim-label");
+    let info = super::vbox(12);
+    super::add(info, super::icon(a.icon, 96).halign(super::Align::Center));
+    super::add(info, super::label(a.details).xalign(0.0).class("dim-label"));
     super::alert(
         parent,
         &format!("{} {}", a.name, a.version),

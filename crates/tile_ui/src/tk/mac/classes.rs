@@ -66,6 +66,11 @@ define_class!(
             hit
         }
 
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            input::reset_cursor_rects(self);
+        }
+
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first_responder(&self) -> bool {
             reg::get(w(self), |e| e.focusable).unwrap_or(false)

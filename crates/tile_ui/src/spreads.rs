@@ -192,6 +192,25 @@ struct Gesture {
 thread_local! {
     static GESTURE: RefCell<Option<Gesture>> = const { RefCell::new(None) };
     static POINTER: Cell<Pt> = const { Cell::new(Pt { x: 0.0, y: 0.0 }) };
+    static CANVAS: Cell<W> = const { Cell::new(W::NULL) };
+}
+
+/// The editor canvas and the centre of pocket `id` on it (scripted input).
+pub fn pocket_point(id: &str) -> Option<(W, f64, f64)> {
+    let area = CANVAS.get();
+    let spread = resolved()?;
+    let r = viewport(area, &spread).rect_px(&spread.slot(id)?.window);
+    Some((area, r.l + r.w() / 2.0, r.t + r.h() / 2.0))
+}
+
+/// Placement of the photo on pocket `id` of the current spread (scripted runs).
+pub fn placement_of(id: &str) -> Option<Placement> {
+    let spread = resolved()?;
+    let st = app().st.borrow();
+    placed_groups(&st, &spread)
+        .iter()
+        .find(|g| g.group.slot_ids.iter().any(|s| s == id))
+        .and_then(|g| g.info.as_ref().map(|i| i.placement))
 }
 
 fn offset_of(m: &TileMapping) -> Pt {
@@ -278,6 +297,7 @@ fn editor_canvas() -> W {
         );
     });
     input::focusable(area);
+    CANVAS.set(area);
     let cell = Rc::new(Cell::new(area));
 
     // Click / drag.

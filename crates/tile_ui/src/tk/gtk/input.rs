@@ -205,3 +205,9 @@ pub fn set_cursor(w: W, name: &str) {
         };
     }
 }
+
+/// Synthetic input through the toolkit's event path; not available on GTK
+/// (no public way to inject events), so scripted runs skip these steps.
+pub fn simulate(_w: W, _s: crate::tk::input::Sim) -> bool {
+    false
+}

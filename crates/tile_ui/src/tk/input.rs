@@ -16,6 +16,31 @@ pub const KEY_RIGHT: u32 = 0xff53;
 pub const KEY_DOWN: u32 = 0xff54;
 pub const KEY_RETURN: u32 = 0xff0d;
 
+/// Synthetic input for scripted runs (`TB_SCRIPT`), in widget coordinates.
+#[derive(Debug, Clone, Copy)]
+pub enum Sim {
+    Click {
+        x: f64,
+        y: f64,
+        mods: u32,
+    },
+    /// Press at (x, y), move by (dx, dy) in steps, release.
+    Drag {
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+        mods: u32,
+    },
+    /// Wheel notches at (x, y); positive `dy` scrolls down.
+    Scroll {
+        x: f64,
+        y: f64,
+        dy: i32,
+        mods: u32,
+    },
+}
+
 /// Lower-case a Latin keyval (so Ctrl+Shift+Z matches 'z').
 pub fn lower(keyval: u32) -> u32 {
     if (b'A' as u32..=b'Z' as u32).contains(&keyval) {

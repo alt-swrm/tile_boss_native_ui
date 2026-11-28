@@ -1,21 +1,27 @@
 //! Pointer, scroll, gesture and key input from `TkView` / `TkWindow`
 //! event methods. ⌘ plays Ctrl's role (`CTRL` bit), ⌥ is Alt.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::rc::Rc;
 
 use objc2::AnyThread;
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSCursor, NSEvent, NSEventModifierFlags, NSEventPhase, NSTrackingArea, NSTrackingAreaOptions,
+    NSCursor, NSEvent, NSEventModifierFlags, NSEventPhase, NSEventType, NSScreen, NSTrackingArea,
+    NSTrackingAreaOptions,
 };
-use objc2_foundation::NSRect;
+use objc2_core_foundation::CGPoint;
+use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGScrollEventUnit};
+use objc2_foundation::{NSPoint, NSRect};
 
 use super::classes::TkView;
 use super::reg;
 use super::{W, view, wp};
 use crate::tk::input::{
     ALT, CTRL, KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_ESCAPE, KEY_LEFT, KEY_RETURN, KEY_RIGHT,
-    KEY_UP, SHIFT,
+    KEY_UP, SHIFT, Sim,
 };
 
 /// A gesture / controller handle: the view it is attached to.
@@ -40,9 +46,16 @@ pub struct Handlers {
     key: Vec<Rc<dyn Fn(u32, u32) -> bool>>,
     /// Drag in progress: start point and button.
     drag_from: Option<(f64, f64, u32)>,
+    /// Pinch session: AppKit sends magnify and rotate as separate event
+    /// streams; GTK's zoom gesture spans both (bit 1 = magnify, 2 = rotate).
+    pinch: u8,
+    /// Button reported for the current press (left with ⌃ = 3).
+    down_button: u32,
     scale: f64,
     angle: f64,
     center: Option<(f64, f64)>,
+    /// Cursor name set with `set_cursor` ("" = default).
+    pub cursor: String,
 }
 
 fn mods_of(f: NSEventModifierFlags) -> u32 {
@@ -59,12 +72,21 @@ fn mods_of(f: NSEventModifierFlags) -> u32 {
     m
 }
 
-/// Current modifier state (Shift / Ctrl (= ⌘) / Alt (= ⌥) bits).
-pub fn mods(_controller: P) -> u32 {
-    mods_of(NSEvent::modifierFlags_class())
+thread_local! {
+    /// Modifiers of the last pointer event handled here (GTK's "current
+    /// event state"; also right for synthetic events).
+    static MODS: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
+/// Current modifier state (Shift / Ctrl (= ⌘) / Alt (= ⌥) bits).
+pub fn mods(_controller: P) -> u32 {
+    MODS.get()
+        .unwrap_or_else(|| mods_of(NSEvent::modifierFlags_class()))
+}
+
+/// Pointer position of `e` in `v`; also records the event's modifiers.
 fn loc(v: &TkView, e: &NSEvent) -> (f64, f64) {
+    MODS.set(Some(mods_of(e.modifierFlags())));
     let p = v.convertPoint_fromView(e.locationInWindow(), None);
     (p.x, p.y)
 }
@@ -112,7 +134,7 @@ pub fn on_motion(w: W, f: impl Fn(f64, f64) + 'static, leave: impl Fn() + 'stati
     reg::with(w, |e| e.ev.motion = Some((Rc::new(f), Rc::new(leave))));
     let opts = NSTrackingAreaOptions::MouseMoved
         | NSTrackingAreaOptions::MouseEnteredAndExited
-        | NSTrackingAreaOptions::ActiveInKeyWindow
+        | NSTrackingAreaOptions::ActiveInActiveApp
         | NSTrackingAreaOptions::InVisibleRect;
     let area = unsafe {
         NSTrackingArea::initWithRect_options_owner_userInfo(
@@ -165,25 +187,62 @@ pub fn focusable(w: W) {
     reg::with(w, |e| e.focusable = true);
 }
 
-/// Mouse cursor (named like CSS cursors; "" = default).
-pub fn set_cursor(_w: W, name: &str) {
-    let c = match name {
+/// Mouse cursor over `w` (named like CSS cursors; "" = default). Kept as
+/// the view's cursor rect, so AppKit restores it when the pointer comes back.
+pub fn set_cursor(w: W, name: &str) {
+    if reg::with(w, |e| std::mem::replace(&mut e.ev.cursor, name.to_string())) == name {
+        return;
+    }
+    let v = view(w);
+    if let Some(win) = v.window() {
+        win.invalidateCursorRectsForView(v);
+    }
+    // Cursor rects are only re-checked on pointer movement (and not while a
+    // button is down): switch now if the pointer is over the view.
+    if v.window().is_some_and(|win| {
+        let p = v.convertPoint_fromView(win.mouseLocationOutsideOfEventStream(), None);
+        v.mouse_inRect(p, v.visibleRect())
+    }) {
+        cursor(name).set();
+    }
+}
+
+fn cursor(name: &str) -> Retained<NSCursor> {
+    match name {
         "grabbing" => NSCursor::closedHandCursor(),
         "grab" => NSCursor::openHandCursor(),
         "pointer" => NSCursor::pointingHandCursor(),
         "crosshair" => NSCursor::crosshairCursor(),
         "text" => NSCursor::IBeamCursor(),
         _ => NSCursor::arrowCursor(),
-    };
-    c.set();
+    }
+}
+
+/// `resetCursorRects` of a TkView.
+pub(super) fn reset_cursor_rects(v: &TkView) {
+    let name = reg::get(wp(v), |e| e.ev.cursor.clone()).unwrap_or_default();
+    if !name.is_empty() {
+        v.addCursorRect_cursor(v.visibleRect(), &cursor(&name));
+    }
 }
 
 // --- Event dispatch from TkView / TkWindow -----------------------------------------
 
+/// ⌃-click is the Mac's secondary click.
+pub(super) fn button_of(e: &NSEvent, button: u32) -> u32 {
+    if button == 1 && e.modifierFlags().contains(NSEventModifierFlags::Control) {
+        3
+    } else {
+        button
+    }
+}
+
 pub(super) fn mouse_down(v: &TkView, e: &NSEvent, button: u32) -> bool {
     let w = wp(v);
+    let button = button_of(e, button);
+    reg::with(w, |en| en.ev.down_button = button);
     let (x, y) = loc(v, e);
-    let m = mods_of(e.modifierFlags());
+    let m = mods(w.0);
     let n = e.clickCount() as i32;
     let (clicks, drags, focusable) = reg::get(w, |en| {
         (
@@ -241,12 +300,21 @@ fn select_row(row: W) -> bool {
     true
 }
 
+/// GTK's motion controller also reports the pointer during drags and
+/// before scrolls; AppKit sends `mouseMoved:` only with no button down.
+fn report_motion(v: &TkView, x: f64, y: f64) {
+    if let Some(Some((f, _))) = reg::get(wp(v), |en| en.ev.motion.clone()) {
+        f(x, y);
+    }
+}
+
 pub(super) fn mouse_dragged(v: &TkView, e: &NSEvent) -> bool {
     let w = wp(v);
+    let (x, y) = loc(v, e);
+    report_motion(v, x, y);
     let Some(Some((x0, y0, b))) = reg::get(w, |en| en.ev.drag_from) else {
         return false;
     };
-    let (x, y) = loc(v, e);
     let drags: Vec<Rc<Drag>> = reg::get(w, |en| {
         en.ev
             .drag
@@ -264,6 +332,14 @@ pub(super) fn mouse_dragged(v: &TkView, e: &NSEvent) -> bool {
 
 pub(super) fn mouse_up(v: &TkView, e: &NSEvent, button: u32) -> bool {
     let w = wp(v);
+    // The button the press was reported as (⌃-click → 3).
+    let button = reg::with(w, |en| {
+        if button == 1 {
+            en.ev.down_button.max(1)
+        } else {
+            button
+        }
+    });
     let (x, y) = loc(v, e);
     let n = e.clickCount() as i32;
     let from = reg::get(w, |en| en.ev.drag_from).flatten();
@@ -320,43 +396,94 @@ pub(super) fn scroll_wheel(v: &TkView, e: &NSEvent) -> bool {
     let Some(Some(f)) = reg::get(wp(v), |en| en.ev.scroll.clone()) else {
         return false;
     };
-    // GTK: positive dy scrolls down; precise (touchpad) deltas are pixels.
-    let k = if e.hasPreciseScrollingDeltas() {
-        0.1
+    // Canvases zoom/rotate on scroll: momentum after the fingers lift would
+    // keep zooming (GTK reports it separately, as deceleration).
+    if e.momentumPhase() != NSEventPhase::None {
+        return true;
+    }
+    let (x, y) = loc(v, e);
+    report_motion(v, x, y);
+    let m = mods(std::ptr::null_mut());
+    let (dx, dy) = scroll_delta(
+        e.scrollingDeltaX(),
+        e.scrollingDeltaY(),
+        e.hasPreciseScrollingDeltas(),
+        m,
+    );
+    f(dx, dy, m)
+}
+
+/// AppKit scroll deltas → GTK's: positive dy scrolls down, wheel notches
+/// are ±1, precise (touchpad) pixels are scaled down. macOS turns
+/// Shift+wheel into horizontal scrolling; GTK keeps it vertical.
+pub(crate) fn scroll_delta(dx: f64, dy: f64, precise: bool, mods: u32) -> (f64, f64) {
+    let k = if precise { 0.1 } else { 1.0 };
+    let (dx, dy) = (-dx * k, -dy * k);
+    if mods & SHIFT != 0 && dy == 0.0 && !precise {
+        (0.0, dx)
     } else {
-        1.0
-    };
-    f(
-        -e.scrollingDeltaX() * k,
-        -e.scrollingDeltaY() * k,
-        mods_of(e.modifierFlags()),
-    )
+        (dx, dy)
+    }
+}
+
+/// Start (`Began`) or finish (`Ended`/`Cancelled`) one stream of the pinch
+/// session; `begin`/`end` of the zoom handler run for the whole session.
+/// Returns false for events outside a session (a stream that began before
+/// the handlers existed).
+fn pinch_phase(w: W, bit: u8, phase: NSEventPhase, c: (f64, f64)) -> bool {
+    let zoom = reg::get(w, |en| en.ev.zoom.clone()).flatten();
+    if phase.contains(NSEventPhase::Began) {
+        let first = reg::with(w, |en| {
+            let first = en.ev.pinch == 0;
+            if first {
+                en.ev.scale = 1.0;
+                en.ev.angle = 0.0;
+            }
+            en.ev.pinch |= bit;
+            en.ev.center = Some(c);
+            first
+        });
+        if first && let Some((begin, _, _)) = &zoom {
+            begin();
+        }
+    }
+    reg::with(w, |en| {
+        en.ev.center = Some(c);
+        en.ev.pinch & bit != 0
+    })
+}
+
+fn pinch_done(w: W, bit: u8, phase: NSEventPhase) {
+    if !(phase.contains(NSEventPhase::Ended) || phase.contains(NSEventPhase::Cancelled)) {
+        return;
+    }
+    let last = reg::with(w, |en| {
+        let was = en.ev.pinch != 0;
+        en.ev.pinch &= !bit;
+        was && en.ev.pinch == 0
+    });
+    if last {
+        if let Some(Some((_, _, end))) = reg::get(w, |en| en.ev.zoom.clone()) {
+            end();
+        }
+        reg::with(w, |en| en.ev.center = None);
+    }
 }
 
 pub(super) fn magnify(v: &TkView, e: &NSEvent) -> bool {
     let w = wp(v);
-    let Some(Some((begin, f, end))) = reg::get(w, |en| en.ev.zoom.clone()) else {
+    let Some(Some((_, f, _))) = reg::get(w, |en| en.ev.zoom.clone()) else {
         return false;
     };
-    let c = loc(v, e);
     let phase = e.phase();
-    if phase.contains(NSEventPhase::Began) {
-        reg::with(w, |en| {
-            en.ev.scale = 1.0;
-            en.ev.center = Some(c);
+    if pinch_phase(w, 1, phase, loc(v, e)) {
+        let s = reg::with(w, |en| {
+            en.ev.scale *= 1.0 + e.magnification();
+            en.ev.scale
         });
-        begin();
+        f(s);
     }
-    let s = reg::with(w, |en| {
-        en.ev.center = Some(c);
-        en.ev.scale *= 1.0 + e.magnification();
-        en.ev.scale
-    });
-    f(s);
-    if phase.contains(NSEventPhase::Ended) || phase.contains(NSEventPhase::Cancelled) {
-        end();
-        reg::with(w, |en| en.ev.center = None);
-    }
+    pinch_done(w, 1, phase);
     true
 }
 
@@ -365,17 +492,16 @@ pub(super) fn rotate(v: &TkView, e: &NSEvent) -> bool {
     let Some(Some(f)) = reg::get(w, |en| en.ev.rotate.clone()) else {
         return false;
     };
-    let c = loc(v, e);
-    if e.phase().contains(NSEventPhase::Began) {
-        reg::with(w, |en| en.ev.angle = 0.0);
+    let phase = e.phase();
+    if pinch_phase(w, 2, phase, loc(v, e)) {
+        // AppKit: degrees counter-clockwise; GTK: radians clockwise on screen.
+        let a = reg::with(w, |en| {
+            en.ev.angle -= (e.rotation() as f64).to_radians();
+            en.ev.angle
+        });
+        f(a);
     }
-    // AppKit: degrees counter-clockwise; GTK: radians clockwise on screen.
-    let a = reg::with(w, |en| {
-        en.ev.center = Some(c);
-        en.ev.angle -= (e.rotation() as f64).to_radians();
-        en.ev.angle
-    });
-    f(a);
+    pinch_done(w, 2, phase);
     true
 }
 
@@ -404,4 +530,113 @@ pub(super) fn key_down(w: W, e: &NSEvent) -> bool {
     }
     let (k, m) = (keyval(e), mods_of(e.modifierFlags()));
     keys.iter().any(|f| f(k, m))
+}
+
+// --- Synthetic input (scripted runs) ------------------------------------------------
+
+fn flags_of(mods: u32) -> NSEventModifierFlags {
+    let mut f = NSEventModifierFlags::empty();
+    if mods & SHIFT != 0 {
+        f |= NSEventModifierFlags::Shift;
+    }
+    if mods & CTRL != 0 {
+        f |= NSEventModifierFlags::Command;
+    }
+    if mods & ALT != 0 {
+        f |= NSEventModifierFlags::Option;
+    }
+    f
+}
+
+/// Send synthetic events to `w`'s window through `sendEvent:`, so they
+/// take the real path (hit testing, responder methods, dispatch above).
+pub fn simulate(w: W, s: Sim) -> bool {
+    let v = view(w);
+    let Some(win) = v.window() else {
+        return false;
+    };
+    let at = |x: f64, y: f64| v.convertPoint_toView(NSPoint::new(x, y), None);
+    let mouse = |ty: NSEventType, x: f64, y: f64, mods: u32| {
+        let e = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            ty,
+            at(x, y),
+            flags_of(mods),
+            0.0,
+            win.windowNumber(),
+            None,
+            0,
+            1,
+            if ty == NSEventType::LeftMouseUp { 0.0 } else { 1.0 },
+        );
+        if let Some(e) = e {
+            win.sendEvent(&e);
+        }
+    };
+    match s {
+        Sim::Click { x, y, mods } => {
+            mouse(NSEventType::LeftMouseDown, x, y, mods);
+            mouse(NSEventType::LeftMouseUp, x, y, mods);
+        }
+        Sim::Drag { x, y, dx, dy, mods } => {
+            mouse(NSEventType::LeftMouseDown, x, y, mods);
+            const STEPS: i32 = 8;
+            for i in 1..=STEPS {
+                let k = i as f64 / STEPS as f64;
+                mouse(NSEventType::LeftMouseDragged, x + dx * k, y + dy * k, mods);
+            }
+            mouse(NSEventType::LeftMouseUp, x + dx, y + dy, mods);
+        }
+        Sim::Scroll { x, y, dy, mods } => {
+            // CG wheel units: positive scrolls up (content down).
+            let Some(e) =
+                CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Line, 1, -dy, 0, 0)
+            else {
+                return false;
+            };
+            // Global display coordinates: y down from the primary screen's top.
+            let p = win.convertPointToScreen(at(x, y));
+            let top = NSScreen::screens(MainThreadMarker::from(v))
+                .firstObject()
+                .map_or(0.0, |s| s.frame().size.height);
+            CGEvent::set_location(Some(&e), CGPoint::new(p.x, top - p.y));
+            let mut f = CGEventFlags::empty();
+            if mods & SHIFT != 0 {
+                f |= CGEventFlags::MaskShift;
+            }
+            if mods & CTRL != 0 {
+                f |= CGEventFlags::MaskCommand;
+            }
+            if mods & ALT != 0 {
+                f |= CGEventFlags::MaskAlternate;
+            }
+            CGEvent::set_flags(Some(&e), f);
+            let n = win.windowNumber() as i64;
+            for field in [
+                CGEventField::MouseEventWindowUnderMousePointer,
+                CGEventField::MouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+            ] {
+                CGEvent::set_integer_value_field(Some(&e), field, n);
+            }
+            let Some(ev) = NSEvent::eventWithCGEvent(&e) else {
+                return false;
+            };
+            win.sendEvent(&ev);
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SHIFT, scroll_delta};
+
+    #[test]
+    fn scroll_deltas_like_gtk() {
+        // Wheel down one notch: AppKit -1, GTK +1.
+        assert_eq!(scroll_delta(0.0, -1.0, false, 0), (-0.0, 1.0));
+        // Shift+wheel arrives horizontal on macOS; GTK keeps it vertical.
+        assert_eq!(scroll_delta(-1.0, 0.0, false, SHIFT), (0.0, 1.0));
+        // Touchpad pixels are scaled, never swapped.
+        assert_eq!(scroll_delta(-20.0, 0.0, true, SHIFT), (2.0, -0.0));
+    }
 }

@@ -224,7 +224,28 @@ no `NSTableView` source list (the tk list draws a sidebar-like selection).
 | progress, spinner, text view | `NSProgressIndicator` bar / spinning, `NSTextView` |
 | colour scheme | `NSApp.appearance` = aqua / darkAqua / nil (system) |
 
-## M3. Canvases and input
+## M3. Canvases and input — code done, macOS CI check pending
+
+Status: drawing (`Cr` on `CGContext`, bitmap `Surface`, NSString text)
+already came with M1. M3 added the input semantics GTK has and AppKit
+doesn't:
+
+- Shift+wheel: macOS sends it as horizontal scroll; turned back into dy
+  (`scroll_delta`, unit-tested on the Mac runner). Momentum scroll events
+  are swallowed on canvases (they would keep zooming).
+- The motion callback also runs during drags and before each scroll
+  (GTK's motion controller does), so scroll-zoom uses the right pointer.
+- Magnify and rotate are one pinch session: zoom `begin`/`end` run once
+  for both streams, so a twist without a pinch rotates too.
+- Cursors are per view (`resetCursorRects`), not a one-off `NSCursor set`.
+- ⌃-click is button 3; `input::mods` = modifiers of the event being handled.
+- `tk::input::simulate` (macOS: synthetic `NSEvent`s / `CGEvent` scroll
+  through `sendEvent:`; GTK: unsupported) and `TB_SCRIPT` steps `click`,
+  `drag`, `scroll`, `placement`; `tool/mac/scripted_run.sh` checks that a
+  drag, scroll, Shift+scroll and an Album Alt-drag each change the
+  placement.
+
+Plan as written:
 
 - `Cr` on `CGContext` (flipped NSView, `drawRect:`): paths, rounded rects,
   arcs, clip, dash, transforms, `CGContextDrawImage` with interpolation

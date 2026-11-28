@@ -243,6 +243,22 @@ struct Drag {
 thread_local! {
     static DRAG: RefCell<Option<Drag>> = const { RefCell::new(None) };
     static DRAG_COUNT: Cell<u32> = const { Cell::new(0) };
+    static CANVAS: Cell<W> = const { Cell::new(W::NULL) };
+}
+
+/// The schematic and the centre of pocket `id` on it (scripted input).
+pub fn pocket_point(id: &str) -> Option<(W, f64, f64)> {
+    let area = CANVAS.get();
+    let spread = current_spread()?;
+    let vp = canvas::fit(&spread, area.width() as f64, area.height() as f64);
+    let r = vp.rect_px(&spread.slot(id)?.window);
+    Some((area, r.l + r.w() / 2.0, r.t + r.h() / 2.0))
+}
+
+/// Pocket `id`'s window in spread mm (scripted runs).
+pub fn pocket_rect(id: &str) -> Option<(f64, f64, f64, f64)> {
+    let w = current_spread()?.slot(id)?.window;
+    Some((w.x, w.y, w.width, w.height))
 }
 
 /// Source of pocket `id` if it can be dragged (on a freeform page).
@@ -304,6 +320,7 @@ fn schematic() -> W {
         );
     });
     area_cell.set(area);
+    CANVAS.set(area);
 
     let ac = area_cell.clone();
     let drag_ctrl = Rc::new(Cell::new(std::ptr::null_mut()));

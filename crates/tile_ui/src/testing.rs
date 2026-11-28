@@ -20,9 +20,16 @@
 //! | `prefs` | open preferences |
 //! | `about` | open the about dialog |
 //! | `shortcuts` | open the keyboard shortcuts window |
+//! | `click:ID[,MODS]` | click pocket ID on the current tab's canvas |
+//! | `drag:ID,DX,DY[,MODS]` | drag from pocket ID by (DX, DY) pixels |
+//! | `scroll:ID,N[,MODS]` | N wheel notches over pocket ID (positive = down) |
+//! | `placement:ID` | print the placement of the photo on pocket ID (Spreads) or the pocket's rect (Album) |
 //! | `shot:PATH` | screenshot the active window to PATH (PNG) |
 //! | `save:PATH` | save the project |
 //! | `quit` | quit |
+//!
+//! `MODS` is any of `shift`, `ctrl`, `alt` joined by `+`. Pointer steps send
+//! synthetic events through the toolkit (macOS only; skipped elsewhere).
 //!
 //! Waits for photo loading and exports to finish before each step.
 
@@ -107,6 +114,14 @@ fn next() {
         "prefs" => crate::prefs::show(),
         "about" => crate::actions::about(),
         "shortcuts" => crate::actions::shortcuts(),
+        "click" | "drag" | "scroll" => pointer(cmd, arg),
+        "placement" => {
+            if a.current_tab() == Tab::Album {
+                eprintln!("pocket {arg}: {:?}", crate::template::pocket_rect(arg));
+            } else {
+                eprintln!("placement {arg}: {:?}", crate::spreads::placement_of(arg));
+            }
+        }
         "shot" => screenshot(arg),
         "save" => {
             a.st.borrow_mut().project_path = Some(arg.to_string());
@@ -119,6 +134,60 @@ fn next() {
         _ => eprintln!("script: unknown step {step}"),
     }
     crate::tk::sys::timeout_once(delay, next);
+}
+
+fn parse_mods(s: Option<&str>) -> u32 {
+    use crate::tk::input::{ALT, CTRL, SHIFT};
+    s.unwrap_or("").split('+').fold(0, |m, k| match k {
+        "shift" => m | SHIFT,
+        "ctrl" | "cmd" => m | CTRL,
+        "alt" => m | ALT,
+        _ => m,
+    })
+}
+
+/// `click` / `drag` / `scroll` steps on a pocket of the current canvas.
+fn pointer(cmd: &str, arg: &str) {
+    use crate::tk::input::{Sim, simulate};
+    let parts: Vec<&str> = arg.split(',').collect();
+    let num = |i: usize| {
+        parts
+            .get(i)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    let point = if app().current_tab() == Tab::Album {
+        crate::template::pocket_point(parts[0])
+    } else {
+        crate::spreads::pocket_point(parts[0])
+    };
+    let Some((w, x, y)) = point else {
+        eprintln!("script: no pocket {}", parts[0]);
+        return;
+    };
+    let sim = match cmd {
+        "click" => Sim::Click {
+            x,
+            y,
+            mods: parse_mods(parts.get(1).copied()),
+        },
+        "drag" => Sim::Drag {
+            x,
+            y,
+            dx: num(1),
+            dy: num(2),
+            mods: parse_mods(parts.get(3).copied()),
+        },
+        _ => Sim::Scroll {
+            x,
+            y,
+            dy: num(1) as i32,
+            mods: parse_mods(parts.get(2).copied()),
+        },
+    };
+    if !simulate(w, sim) {
+        eprintln!("script: {cmd} not supported on this toolkit");
+    }
 }
 
 /// Save the active window (dialogs included) as PNG.

@@ -1,0 +1,8 @@
+[package]
+name = "gdl"
+description = "GTK 3 / GTK 4 / libadwaita bindings loaded at runtime with dlopen (nothing linked)"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+libc = "0.2"

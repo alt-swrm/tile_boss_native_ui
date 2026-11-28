@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Tile Boss
+Comment=Cut photos into prints for slip-in album pockets
+Exec=tile-boss
+Icon=dev.tileboss.TileBoss
+Categories=Graphics;Photography;
+Terminal=false
+StartupWMClass=dev.tileboss.TileBoss

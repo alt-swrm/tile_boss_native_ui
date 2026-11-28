@@ -1,0 +1,9 @@
+# Runtime test image: a stock Ubuntu with only the desktop libraries a user
+# would have, Xvfb for headless runs and Pillow for screenshots.
+ARG UBUNTU=24.04
+FROM ubuntu:${UBUNTU}
+ARG PKGS="libgtk-3-0"
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ${PKGS} xvfb python3-pil adwaita-icon-theme fonts-dejavu-core dbus-x11 \
+    && rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 116 116" width="256" height="256">
+  <!-- Same mark as lib/core/widgets/tile_logo.dart: one picture split into
+       a tall tile and two short ones (gap 9%, corner radius 12%). -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5FC9A8"/>
+      <stop offset="0.5" stop-color="#5B7BE0"/>
+      <stop offset="1" stop-color="#E88A9A"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#g)">
+    <rect x="0" y="0" width="42" height="100" rx="12"/>
+    <rect x="51" y="0" width="49" height="45.5" rx="12"/>
+    <rect x="51" y="54.5" width="49" height="45.5" rx="12"/>
+  </g>
+</svg>

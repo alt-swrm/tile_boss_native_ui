@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/tile_core", "crates/gdl", "crates/tile_ui", "app"]
+default-members = ["app"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+
+# Image decoding is painfully slow unoptimized; keep deps fast even in debug builds.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

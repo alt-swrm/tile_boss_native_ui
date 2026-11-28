@@ -1,0 +1,12 @@
+# Release build image: Ubuntu 20.04 (glibc 2.31) + Rust. Linking against the
+# oldest glibc we support makes the binary run on every newer Ubuntu.
+# No GTK -dev packages: GTK/libadwaita are loaded at runtime with dlopen.
+FROM ubuntu:20.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl gcc libc6-dev binutils \
+    && rm -rf /var/lib/apt/lists/*
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+ARG RUST=stable
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain ${RUST} \
+    && chmod -R a+w /opt/cargo /opt/rustup

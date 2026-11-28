@@ -1,0 +1,54 @@
+# Tile Boss (GNOME)
+
+Cut photos into separate prints that read as one picture across the pockets,
+gaps and spine of a slip-in photo album. A Rust remake of `../tile_boss`
+(Flutter) with a native GNOME user interface.
+
+One binary runs on Ubuntu 20.04 through the newest releases:
+
+| System has | UI used |
+|---|---|
+| libadwaita (on GTK 4) | Adwaita widgets; newer ones (alert/about dialogs) where the installed version has them |
+| GTK 4 without libadwaita | the same pages with plain GTK 4 widgets |
+| GTK 3 only (Ubuntu 20.04) | the same pages with GTK 3 widgets |
+
+GTK, libadwaita, cairo and pango are **loaded at runtime with `dlopen`**,
+never linked. All Rust code is linked statically; the binary only needs
+`libc`, `libm`, `libdl`, `libpthread` and `libgcc_s`, from glibc 2.31 on.
+See [PLAN.md](PLAN.md) for why it isn't a static musl binary.
+
+## Layout
+
+```
+app/              binary crate `tile-boss` (main.rs only)
+crates/tile_core/ imaging, layout, geometry, export (ported from tile_boss, unchanged logic)
+crates/gdl/       runtime-loaded GTK 3 / GTK 4 / libadwaita / cairo / pango bindings
+crates/tile_ui/   app state + pages, written once over a small widget layer (tk/)
+data/             desktop entry, icon, install.sh
+tool/             release build (Docker, Ubuntu 20.04), ELF check, Ubuntu test matrix
+```
+
+## Develop
+
+Requirements: Rust (stable ≥ 1.88), GTK 3 or GTK 4 runtime libraries.
+No `-dev` packages, headers or pkg-config files are needed.
+
+```sh
+cargo run                          # best toolkit available
+TB_UI=gtk3 cargo run               # force a tier: adw | gtk4 | gtk3
+cargo test --workspace
+tool/test_all.sh                   # tests, clippy -D warnings, rustfmt check
+```
+
+## Release
+
+```sh
+tool/build_release.sh   # dist/tile-boss + dist/tile-boss-<ver>-linux-x86_64.tar.gz
+tool/test_matrix.sh     # runs dist/tile-boss on Ubuntu 20.04 / 22.04 / 24.04 in Docker
+```
+
+Install from the tarball: `./install.sh` (to `~/.local`), or
+`sudo PREFIX=/usr/local ./install.sh`.
+
+Settings and saved templates live in `~/.local/share/dev.tileboss.tile_boss`,
+the same place and format as the Flutter app, so both share them.

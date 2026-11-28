@@ -3,6 +3,8 @@ name = "tile-boss"
 description = "Cut photos into prints that read as one picture across a slip-in album's pockets"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+authors.workspace = true
 
 [[bin]]
 name = "tile-boss"

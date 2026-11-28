@@ -6,6 +6,8 @@ default-members = ["app"]
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
+license = "Apache-2.0"
+authors = ["alt-swrm"]
 
 # Image decoding is painfully slow unoptimized; keep deps fast even in debug builds.
 [profile.dev.package."*"]

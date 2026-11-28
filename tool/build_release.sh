@@ -43,7 +43,7 @@ pkg=tile-boss-$version-linux-x86_64
 stage=$(mktemp -d)
 mkdir "$stage/$pkg"
 cp "$root/dist/tile-boss" "$root/data/dev.tileboss.TileBoss.desktop" "$root/data/dev.tileboss.TileBoss.svg" \
-   "$root/data/install.sh" "$stage/$pkg/"
+   "$root/data/install.sh" "$root/LICENSE" "$root/NOTICE" "$stage/$pkg/"
 tar -C "$stage" -czf "$root/dist/$pkg.tar.gz" "$pkg"
 rm -rf "$stage"
 echo "dist/$pkg.tar.gz"

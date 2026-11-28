@@ -52,3 +52,9 @@ Install from the tarball: `./install.sh` (to `~/.local`), or
 
 Settings and saved templates live in `~/.local/share/dev.tileboss.tile_boss`,
 the same place and format as the Flutter app, so both share them.
+
+## License
+
+[Apache License 2.0](LICENSE). Free for any use, including commercial;
+redistributions and derivative works must keep the [NOTICE](NOTICE) file
+crediting the author.

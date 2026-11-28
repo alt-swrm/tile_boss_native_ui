@@ -158,9 +158,7 @@ macOS 15 Intel / macOS 15 arm / macOS 26 runners (screenshots in the
   alerts are `NSAlert` sheets; About is the standard About panel.
 - `tool/mac/check_macho.sh`: minos 13.0 and only `/usr/lib` +
   `/System/Library/Frameworks` (CI, debug build).
-- TODO (M2+): expander rows, scale marks, activatable rows, extra
-  accelerators, real grouped-row / sidebar look, progress text inside the
-  bar, sheets for modal windows, UTType filters, scroll-delta tuning.
+- Leftovers went to M2–M4 (see M2 status).
 
 
 - `tk/` = shared API & pure helpers (`W`, `Align`, `Rgba`, `Palette`,
@@ -179,7 +177,31 @@ macOS 15 Intel / macOS 15 arm / macOS 26 runners (screenshots in the
   (= Ventura) if GitHub still offers it, else `macos-14/15` with deployment
   target 13.0 and the real check on the MacBook.
 
-## M2. AppKit widgets and window
+## M2. AppKit widgets and window — ✅ done (2026-11-28)
+
+Status: everything in the table below exists; checked by screenshots on
+the macOS runners (light and dark, all tabs, Settings, photo browser,
+shortcuts window, empty state: `tool/mac/scripted_run.sh`). Done in M2:
+
+- `Segmented` is a backend widget: linked toggles on GTK,
+  `NSSegmentedControl` on macOS.
+- Modal windows: the header's widgets become the window's compact unified
+  toolbar (browser: up / sort / hidden / refresh; result viewer); Window
+  menu with Close ⌘W; Preferences is titled "Settings" on macOS.
+- `tk::input::keys()` (unit-tested): shortcut texts in Mac notation
+  (⇧⌘Z, ⌘-click, ⌥-drag) on macOS; extra accelerators (⌘Y) via the
+  window's `performKeyEquivalent:`.
+- Switch rows toggle on a click anywhere on the row; static labels and
+  images pass clicks to the view around them; scale marks are native
+  tick marks (fewest evenly spaced ticks that hit every mark).
+- Layout fixes from the screenshots: control sizes from their cells
+  (macOS 15), GtkFlowBox column count, labels centred vertically.
+
+Not done / deliberately different: modal windows are separate windows,
+not sheets (they have toolbars and are resizable); expander rows stay
+plain rows (no page uses them); progress text is a caption under the bar;
+no `NSTableView` source list (the tk list draws a sidebar-like selection).
+
 
 | tk | AppKit |
 |---|---|

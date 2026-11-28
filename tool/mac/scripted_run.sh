@@ -21,7 +21,7 @@ run() { # name, data dir, script
 }
 
 fail=0
-s="open:$photo;wait:800;shot:$out/1-photos.png"
+s="wait:300;shot:$out/0-empty.png;open:$photo;wait:800;shot:$out/1-photos.png"
 s+=";tab:album;wait:500;shot:$out/2-album.png"
 s+=";tab:spreads;select:L-c1-r1,L-c1-r2;assign;wait:500;shot:$out/3-spreads.png"
 s+=";export:$out/export;wait:300"

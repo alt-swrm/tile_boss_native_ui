@@ -271,15 +271,14 @@ pub fn show(dir: Option<String>, multiple: bool, on_pick: impl Fn(Vec<String>) +
 
     // Thumbnails load as tiles scroll into view.
     let bb = b.clone();
-    let vadj = unsafe { gdl::gtk::gtk_scrolled_window_get_vadjustment(scroller.0) };
     let pending = Rc::new(std::cell::Cell::new(0u32));
-    gdl::on(vadj, "value-changed", move || {
+    tk::on_scrolled(scroller, move || {
         if pending.get() != 0 {
             return;
         }
         let bb = bb.clone();
         let p = pending.clone();
-        pending.set(gdl::timeout_once(60, move || {
+        pending.set(tk::sys::timeout_once(60, move || {
             p.set(0);
             for (_, t) in &bb.borrow().tiles {
                 t.redraw();
@@ -346,10 +345,7 @@ fn open_dir(b: &B, dir: &str) {
     }
     rebuild(b);
     let s = b.borrow();
-    unsafe {
-        let vadj = gdl::gtk::gtk_scrolled_window_get_vadjustment(s.scroller.0);
-        gdl::gtk::gtk_adjustment_set_value(vadj, 0.0);
-    }
+    tk::scroll_to_top(s.scroller);
 }
 
 fn go_up(b: &B) {
@@ -477,7 +473,7 @@ fn folder_tile(b: &B, f: &DirEntry, extent: i32) -> W {
         let bb = bb.clone();
         let p = path.clone();
         // Leave the click handler before the tile is destroyed.
-        gdl::idle_once_local(move || open_dir(&bb, &p));
+        tk::sys::idle_local(move || open_dir(&bb, &p));
     });
     v.tooltip(&f.name)
 }
@@ -509,31 +505,7 @@ fn other_tile(b: &B, o: &DirEntry, extent: i32) -> W {
 
 /// Is `w` within (or near) the visible part of the scrolled grid?
 fn on_screen(b: &Browser, w: W) -> bool {
-    unsafe {
-        let vadj = gdl::gtk::gtk_scrolled_window_get_vadjustment(b.scroller.0);
-        let (v, page) = (
-            gdl::gtk::gtk_adjustment_get_value(vadj),
-            gdl::gtk::gtk_adjustment_get_page_size(vadj),
-        );
-        let y = if gdl::is_gtk4() {
-            let (mut x, mut y) = (0.0, 0.0);
-            if gdl::gtk4::gtk_widget_translate_coordinates(w.0, b.grid.0, 0.0, 0.0, &mut x, &mut y)
-                == 0
-            {
-                return true;
-            }
-            y
-        } else {
-            let (mut x, mut y) = (0, 0);
-            if gdl::gtk3::gtk_widget_translate_coordinates(w.0, b.grid.0, 0, 0, &mut x, &mut y) == 0
-            {
-                return true;
-            }
-            y as f64
-        };
-        let h = w.height() as f64;
-        y + h >= v - 300.0 && y <= v + page + 300.0
-    }
+    tk::in_view(b.scroller, b.grid, w, 300.0)
 }
 
 fn thumb_tile(b: &B, e: &DirEntry, index: usize, extent: i32) -> (W, W) {
@@ -629,7 +601,7 @@ fn tap(b: &B, path: &str, index: usize, n_press: i32, mods: u32) {
     if double {
         let p = path.to_string();
         let bb = b.clone();
-        gdl::idle_once_local(move || confirm(&bb, Some(p)));
+        tk::sys::idle_local(move || confirm(&bb, Some(p)));
         return;
     }
     {

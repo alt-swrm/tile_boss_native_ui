@@ -7,13 +7,15 @@ on:
 
 jobs:
   test:
-    # Which runners exist (Intel macos-13 = Ventura, the target) and the
-    # toolkit-free tests on each. The AppKit build joins here later.
+    # Toolkit-free tests on Intel and Apple Silicon. macos-13 (Ventura) and
+    # macos-14 are gone from GitHub; the Ventura 13.x check runs on the
+    # MacBook, builds target 13.0 (MACOSX_DEPLOYMENT_TARGET).
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-13, macos-14, macos-15]
+        runner: [macos-15-intel, macos-15, macos-26]
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:

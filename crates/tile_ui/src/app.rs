@@ -3,8 +3,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gdl::{P, adw, cs, gio, gtk, is_adw, is_gtk4};
-
 use crate::model::project::{EditorSel, History};
 use crate::model::settings::{Settings, ThemeMode};
 use crate::photos::Library;
@@ -66,7 +64,6 @@ pub struct App {
     pub window: Cell<W>,
     pub toasts: Cell<W>,
     pub stack: Cell<W>,
-    pub application: Cell<P>,
     notifying: Cell<bool>,
     pending: RefCell<Vec<Topic>>,
 }
@@ -108,7 +105,6 @@ impl App {
             window: Cell::new(W::NULL),
             toasts: Cell::new(W::NULL),
             stack: Cell::new(W::NULL),
-            application: Cell::new(std::ptr::null_mut()),
             notifying: Cell::new(false),
             pending: RefCell::new(Vec::new()),
         }));
@@ -150,7 +146,7 @@ impl App {
         }
         let key = Rc::as_ptr(&f) as *const ();
         let _ = ptrs;
-        gdl::on(owner.0, "destroy", move || {
+        tk::on_widget_destroy(owner, move || {
             alive.set(false);
             app()
                 .refreshers
@@ -218,27 +214,11 @@ impl App {
     }
 
     pub fn show_tab(&self, tab: Tab) {
-        let s = self.stack.get();
-        let n = cs(tab.name());
-        unsafe {
-            if is_adw() {
-                adw::adw_view_stack_set_visible_child_name(s.0, n.as_ptr());
-            } else {
-                gtk::gtk_stack_set_visible_child_name(s.0, n.as_ptr());
-            }
-        }
+        tk::shell::show_page(self.stack.get(), tab.name());
     }
 
     pub fn current_tab(&self) -> Tab {
-        let s = self.stack.get();
-        let name = unsafe {
-            gdl::from_cstr(if is_adw() {
-                adw::adw_view_stack_get_visible_child_name(s.0)
-            } else {
-                gtk::gtk_stack_get_visible_child_name(s.0)
-            })
-        };
-        match name.as_str() {
+        match tk::shell::current_page(self.stack.get()).as_str() {
             "album" => Tab::Album,
             "spreads" => Tab::Spreads,
             _ => Tab::Photos,
@@ -263,9 +243,9 @@ fn remember_template(st: &State) {
     LAST_TEMPLATE.with(|l| *l.borrow_mut() = json);
     TEMPLATE_TIMER.with(|t| {
         if t.get() != 0 {
-            gdl::source_remove(t.get());
+            tk::sys::cancel(t.get());
         }
-        t.set(gdl::timeout_once(300, || {
+        t.set(tk::sys::timeout_once(300, || {
             TEMPLATE_TIMER.with(|t| t.set(0));
             let a = app();
             let mut st = a.st.borrow_mut();
@@ -289,125 +269,62 @@ pub const APP_ID: &str = "dev.tileboss.TileBoss";
 
 /// Load the toolkit and run the application; returns the exit code.
 pub fn run() -> i32 {
-    let force = std::env::var("TB_UI").ok().filter(|s| !s.is_empty());
-    let tier = match gdl::init(force.as_deref()) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("Tile Boss needs GTK 3 or GTK 4 (with libadwaita for the best look).\n{e}");
-            return 1;
-        }
-    };
-    if std::env::var_os("TB_VERBOSE").is_some() {
-        eprintln!("tile-boss: {tier:?}, GTK {:?}", gdl::gtk_version());
-    }
-    let id = cs(APP_ID);
-    let name = cs("Tile Boss");
-    unsafe {
-        gdl::glib::g_set_application_name(name.as_ptr());
-        // G_APPLICATION_NON_UNIQUE: no D-Bus registration needed.
-        let flags = 1 << 5;
-        let application = if is_adw() {
-            adw::adw_application_new(id.as_ptr(), flags)
-        } else {
-            gtk::gtk_application_new(id.as_ptr(), flags)
-        };
-        gdl::on(application, "activate", move || activate(application));
-        let status = gio::g_application_run(application, 0, std::ptr::null_mut());
-        gdl::gobject::g_object_unref(application);
-        status
-    }
+    tk::shell::run(APP_ID, "Tile Boss", activate)
 }
 
-fn activate(application: P) {
+fn activate() {
     let a = App::create();
-    a.application.set(application);
     apply_theme(a.st.borrow().settings.theme);
     tk::load_css(crate::style::CSS);
-    let win = W(unsafe {
-        if is_adw() {
-            adw::adw_application_window_new(application)
-        } else {
-            gtk::gtk_application_window_new(application)
-        }
-    });
-    a.window.set(win);
-    let title = cs("Tile Boss");
-    unsafe {
-        gtk::gtk_window_set_title(win.0, title.as_ptr());
-        gtk::gtk_window_set_default_size(win.0, 1360, 860);
-        let icon = cs(APP_ID);
-        gtk::gtk_window_set_icon_name(win.0, icon.as_ptr());
-    }
 
-    // Pages.
     let photos = crate::photos::page();
     let album = crate::template::page();
     let spreads = crate::spreads::page();
-
-    let (stack, switcher) = view_stack(&[
-        ("photos", "Photos", "image-x-generic-symbolic", photos),
-        ("album", "Album", "view-grid-symbolic", album),
-        ("spreads", "Spreads", "view-paged-symbolic", spreads),
-    ]);
-    a.stack.set(stack);
-
-    let header = tk::header_bar(Some(switcher));
-    let undo = tk::icon_button("edit-undo-symbolic", "Undo (Ctrl+Z)", || {
-        crate::actions::undo()
-    });
-    let redo = tk::icon_button("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)", || {
-        crate::actions::redo()
-    });
-    let hist = tk::linked();
-    tk::add(hist, undo);
-    tk::add(hist, redo);
-    tk::header_start(header, hist);
+    let undo = tk::icon_button("edit-undo-symbolic", "Undo (Ctrl+Z)", crate::actions::undo);
+    let redo = tk::icon_button(
+        "edit-redo-symbolic",
+        "Redo (Ctrl+Shift+Z)",
+        crate::actions::redo,
+    );
     let menu = tk::Menu::new()
         .section(
             None,
             tk::Menu::new()
-                .item("Open Photos…", "app.open-photos")
-                .item("Open Project…", "app.open-project")
-                .item("Save Project", "app.save-project")
-                .item("Save Project As…", "app.save-project-as"),
+                .item("Open Photos…", "open-photos")
+                .item("Open Project…", "open-project")
+                .item("Save Project", "save-project")
+                .item("Save Project As…", "save-project-as"),
         )
         .section(
             None,
             tk::Menu::new()
-                .item("Preferences", "app.preferences")
-                .item("Keyboard Shortcuts", "app.shortcuts")
-                .item("About Tile Boss", "app.about"),
+                .item("Preferences", "preferences")
+                .item("Keyboard Shortcuts", "shortcuts")
+                .item("About Tile Boss", "about"),
         );
-    tk::header_end(
-        header,
-        tk::menu_button("open-menu-symbolic", "Main menu", menu),
-    );
+    let shell = tk::shell::main_window(tk::shell::MainWindow {
+        title: "Tile Boss",
+        icon: APP_ID,
+        width: 1360,
+        height: 860,
+        pages: &[
+            ("photos", "Photos", "image-x-generic-symbolic", photos),
+            ("album", "Album", "view-grid-symbolic", album),
+            ("spreads", "Spreads", "view-paged-symbolic", spreads),
+        ],
+        start: &[undo, redo],
+        menu,
+    });
+    a.window.set(shell.window);
+    a.stack.set(shell.stack);
+    a.toasts.set(shell.toasts);
     a.on(Topic::Project, move || {
         let st = app().st.borrow();
         undo.sensitive(st.hist.can_undo());
         redo.sensitive(st.hist.can_redo());
     });
 
-    let toasts = tk::toast_overlay(stack);
-    a.toasts.set(toasts);
-
-    unsafe {
-        if is_adw() {
-            let content = tk::vbox(0);
-            tk::add(content, header);
-            tk::add(content, toasts.expand());
-            adw::adw_application_window_set_content(win.0, content.0);
-        } else {
-            gtk::gtk_window_set_titlebar(win.0, header.0);
-            if is_gtk4() {
-                gdl::gtk4::gtk_window_set_child(win.0, toasts.0);
-            } else {
-                gdl::gtk3::gtk_container_add(win.0, toasts.0);
-            }
-        }
-    }
-
-    crate::actions::install(application, win);
+    crate::actions::install(shell.window);
     update_title();
     a.on(Topic::Project, update_title);
 
@@ -418,7 +335,7 @@ fn activate(application: P) {
             _ => {}
         }
     }
-    tk::present(win);
+    tk::present(shell.window);
     crate::testing::startup();
 }
 
@@ -438,41 +355,4 @@ fn update_title() {
         (None, _) => "Tile Boss".to_string(),
     };
     tk::set_title(a.window.get(), &title);
-}
-
-/// A view stack with a switcher for the header bar.
-fn view_stack(pages: &[(&str, &str, &str, W)]) -> (W, W) {
-    unsafe {
-        if is_adw() {
-            let s = adw::adw_view_stack_new();
-            for (name, title, icon, w) in pages {
-                let n = cs(name);
-                let t = cs(title);
-                let i = cs(icon);
-                let page = adw::adw_view_stack_add_titled(s, w.0, n.as_ptr(), t.as_ptr());
-                adw::adw_view_stack_page_set_icon_name(page, i.as_ptr());
-            }
-            let sw = adw::adw_view_switcher_new();
-            adw::adw_view_switcher_set_stack(sw, s);
-            adw::adw_view_switcher_set_policy(sw, 1); // wide: icon beside label
-            (W(s), W(sw))
-        } else {
-            let s = gtk::gtk_stack_new();
-            if !is_gtk4() {
-                gtk::gtk_widget_show(s);
-            }
-            gtk::gtk_stack_set_transition_type(s, 1); // crossfade
-            for (name, title, _icon, w) in pages {
-                let n = cs(name);
-                let t = cs(title);
-                gtk::gtk_stack_add_titled(s, w.0, n.as_ptr(), t.as_ptr());
-            }
-            let sw = gtk::gtk_stack_switcher_new();
-            gtk::gtk_stack_switcher_set_stack(sw, s);
-            if !is_gtk4() {
-                gtk::gtk_widget_show(sw);
-            }
-            (W(s), W(sw))
-        }
-    }
 }

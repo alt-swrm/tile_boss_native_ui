@@ -1,33 +1,12 @@
 //! System file dialogs: `GtkFileDialog` on GTK ≥ 4.10, else
-//! `GtkFileChooserNative` (GTK 3 and older GTK 4). Each kind of dialog opens
-//! in the folder used last time for the same purpose.
+//! `GtkFileChooserNative` (GTK 3 and older GTK 4).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use gdl::{P, cs, gio, gobject, gtk, gtk3, gtk4, is_gtk4};
 
-use crate::app::app;
-use crate::model::settings::DialogKind;
-
-/// A file type filter: name and glob patterns ("*.jpg").
-pub struct Filter<'a> {
-    pub name: &'a str,
-    pub patterns: &'a [&'a str],
-}
-
-pub const IMAGES: Filter = Filter {
-    name: "Images",
-    patterns: &[
-        "*.jpg", "*.jpeg", "*.png", "*.webp", "*.tif", "*.tiff", "*.heic", "*.heif", "*.hif",
-        "*.JPG", "*.JPEG", "*.PNG", "*.WEBP", "*.TIF", "*.TIFF", "*.HEIC", "*.HEIF", "*.HIF",
-    ],
-};
-
-pub const JSON: Filter = Filter {
-    name: "JSON",
-    patterns: &["*.json", "*.JSON"],
-};
+use super::super::{Filter, W};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -58,40 +37,42 @@ fn file_path(file: P) -> Option<String> {
     (!p.is_empty()).then_some(p)
 }
 
-/// Pick one or more files to open.
+/// Pick one or more files to open in `initial` (when it exists).
 pub fn open(
-    kind: DialogKind,
+    parent: W,
     title: &str,
+    initial: Option<&str>,
     filter: Option<&Filter>,
     many: bool,
     f: impl Fn(Vec<String>) + 'static,
 ) {
     run(
-        kind,
+        parent,
         title,
         filter,
         if many { Mode::OpenMany } else { Mode::Open },
         None,
-        None,
+        initial,
         f,
     );
 }
 
 /// Pick where to save; `name` is the suggested file name.
 pub fn save(
-    kind: DialogKind,
+    parent: W,
     title: &str,
+    initial: Option<&str>,
     filter: Option<&Filter>,
     name: &str,
     f: impl Fn(String) + 'static,
 ) {
     run(
-        kind,
+        parent,
         title,
         filter,
         Mode::Save,
         Some(name),
-        None,
+        initial,
         move |v| {
             if let Some(p) = v.into_iter().next() {
                 f(p)
@@ -100,9 +81,9 @@ pub fn save(
     );
 }
 
-/// Pick a folder; `current` (when it exists) wins over the remembered one.
-pub fn folder(kind: DialogKind, title: &str, current: Option<&str>, f: impl Fn(String) + 'static) {
-    run(kind, title, None, Mode::Folder, None, current, move |v| {
+/// Pick a folder.
+pub fn folder(parent: W, title: &str, initial: Option<&str>, f: impl Fn(String) + 'static) {
+    run(parent, title, None, Mode::Folder, None, initial, move |v| {
         if let Some(p) = v.into_iter().next() {
             f(p)
         }
@@ -110,32 +91,23 @@ pub fn folder(kind: DialogKind, title: &str, current: Option<&str>, f: impl Fn(S
 }
 
 fn run(
-    kind: DialogKind,
+    parent: W,
     title: &str,
     filter: Option<&Filter>,
     mode: Mode,
     name: Option<&str>,
-    current: Option<&str>,
+    initial: Option<&str>,
     f: impl Fn(Vec<String>) + 'static,
 ) {
-    let a = app();
-    let initial = current
-        .filter(|c| !c.is_empty() && std::path::Path::new(c).is_dir())
-        .map(str::to_string)
-        .or_else(|| a.st.borrow().settings.last_dir(kind));
+    let initial = initial
+        .filter(|d| !d.is_empty() && std::path::Path::new(d).is_dir())
+        .map(str::to_string);
     let done = move |paths: Vec<String>| {
-        if let Some(first) = paths.first() {
-            app()
-                .st
-                .borrow_mut()
-                .settings
-                .remember(kind, first, mode == Mode::Folder);
-        }
         if !paths.is_empty() {
             f(paths);
         }
     };
-    let parent = a.window.get().0;
+    let parent = parent.0;
     let t = cs(title);
     unsafe {
         if is_gtk4() && gtk4::has::gtk_file_dialog_new() {

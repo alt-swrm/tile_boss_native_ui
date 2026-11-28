@@ -28,8 +28,6 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
-use gdl::{cs, gtk, gtk3, gtk4, is_gtk4};
-
 use crate::app::{Tab, Topic, app};
 
 thread_local! {
@@ -48,7 +46,7 @@ pub fn startup() {
                 .filter(|x| !x.is_empty()),
         )
     });
-    gdl::timeout_once(600, next);
+    crate::tk::sys::timeout_once(600, next);
 }
 
 fn busy() -> bool {
@@ -58,7 +56,7 @@ fn busy() -> bool {
 
 fn next() {
     if busy() {
-        gdl::timeout_once(100, next);
+        crate::tk::sys::timeout_once(100, next);
         return;
     }
     let Some(step) = STEPS.with(|s| s.borrow_mut().pop_front()) else {
@@ -113,47 +111,17 @@ fn next() {
             crate::actions::save_project(false);
         }
         "quit" => {
-            unsafe { gdl::gio::g_application_quit(a.application.get()) };
+            crate::tk::shell::quit();
             return;
         }
         _ => eprintln!("script: unknown step {step}"),
     }
-    gdl::timeout_once(delay, next);
+    crate::tk::sys::timeout_once(delay, next);
 }
 
 /// Save the active window (dialogs included) as PNG.
 pub fn screenshot(path: &str) {
-    let a = app();
-    let win = crate::tk::top_modal().unwrap_or_else(|| a.window.get());
-    let p = cs(path);
-    unsafe {
-        let (w, h) = (
-            gtk::gtk_widget_get_allocated_width(win.0),
-            gtk::gtk_widget_get_allocated_height(win.0),
-        );
-        if is_gtk4() {
-            let paintable = gtk4::gtk_widget_paintable_new(win.0);
-            let snap = gtk4::gtk_snapshot_new();
-            gtk4::gdk_paintable_snapshot(paintable, snap, w as f64, h as f64);
-            let node = gtk4::gtk_snapshot_free_to_node(snap);
-            if node.is_null() {
-                eprintln!("screenshot: nothing to render");
-                return;
-            }
-            let renderer = gtk4::gtk_native_get_renderer(win.0);
-            let tex = gtk4::gsk_renderer_render_texture(renderer, node, std::ptr::null_mut());
-            gtk4::gdk_texture_save_to_png(tex, p.as_ptr());
-            gdl::gobject::g_object_unref(tex);
-            gtk4::gsk_render_node_unref(node);
-            gdl::gobject::g_object_unref(paintable);
-        } else {
-            let s = gdl::cairo::cairo_image_surface_create(0, w, h);
-            let cr = gdl::cairo::cairo_create(s);
-            gtk3::gtk_widget_draw(win.0, cr);
-            gdl::cairo::cairo_destroy(cr);
-            gdl::cairo::cairo_surface_write_to_png(s, p.as_ptr());
-            gdl::cairo::cairo_surface_destroy(s);
-        }
-    }
+    let win = crate::tk::top_modal().unwrap_or_else(|| app().window.get());
+    crate::tk::shell::screenshot(win, path);
     eprintln!("screenshot: {path}");
 }

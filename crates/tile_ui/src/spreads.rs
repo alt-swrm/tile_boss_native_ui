@@ -568,7 +568,7 @@ fn strip() -> W {
         *shown.borrow_mut() = labels.clone();
         drop(st);
         let chips = chips;
-        gdl::idle_once_local(move || {
+        tk::sys::idle_local(move || {
             tk::clear(chips);
             for (i, l) in labels.iter().enumerate() {
                 let active = l.ends_with('*');
@@ -662,18 +662,7 @@ fn selection_group() -> W {
                 assign(&path);
             });
             tk::flat(b);
-            unsafe {
-                if gdl::is_gtk4() {
-                    gdl::gtk4::gtk_button_set_child(b.0, row.0);
-                } else {
-                    let old = gdl::gtk3::gtk_container_get_children(b.0);
-                    if !old.is_null() {
-                        gdl::gtk3::gtk_widget_destroy((*old).data);
-                        gdl::glib::g_slist_free(old);
-                    }
-                    gdl::gtk3::gtk_container_add(b.0, row.0);
-                }
-            }
+            tk::set_button_child(b, row);
             tk::add(list, b);
         }
         tk::add(

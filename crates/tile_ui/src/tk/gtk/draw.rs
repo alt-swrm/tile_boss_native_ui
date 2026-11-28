@@ -1,11 +1,10 @@
 //! Cairo drawing: drawing areas (GTK 3 `draw` signal / GTK 4 draw func),
 //! a thin `Cr` wrapper, image surfaces and text.
 
-use std::f64::consts::PI;
-
-use gdl::{P, cairo as c, cs, gtk, gtk3, gtk4, is_gtk4, pango, pangocairo};
+use gdl::{P, cairo as c, cs, gtk, gtk4, is_gtk4, pango, pangocairo};
 
 use super::{W, shown};
+use crate::tk::draw::Rgba;
 
 /// A drawing area calling `f(cr, width, height)` to paint.
 pub fn drawing(f: impl Fn(&Cr, f64, f64) + 'static) -> W {
@@ -40,25 +39,6 @@ pub fn content_size(a: W, w: i32, h: i32) {
     }
 }
 
-/// RGBA colour, components 0..1.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Rgba(pub f64, pub f64, pub f64, pub f64);
-
-impl Rgba {
-    pub const fn hex(v: u32) -> Rgba {
-        Rgba(
-            ((v >> 16) & 0xff) as f64 / 255.0,
-            ((v >> 8) & 0xff) as f64 / 255.0,
-            (v & 0xff) as f64 / 255.0,
-            1.0,
-        )
-    }
-
-    pub const fn alpha(self, a: f64) -> Rgba {
-        Rgba(self.0, self.1, self.2, a)
-    }
-}
-
 /// A borrowed cairo context.
 pub struct Cr(pub P);
 
@@ -84,22 +64,12 @@ impl Cr {
     pub fn rect(&self, x: f64, y: f64, w: f64, h: f64) {
         unsafe { c::cairo_rectangle(self.0, x, y, w, h) }
     }
-    pub fn rounded(&self, x: f64, y: f64, w: f64, h: f64, r: f64) {
-        let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
-        unsafe {
-            c::cairo_new_sub_path(self.0);
-            c::cairo_arc(self.0, x + w - r, y + r, r, -PI / 2.0, 0.0);
-            c::cairo_arc(self.0, x + w - r, y + h - r, r, 0.0, PI / 2.0);
-            c::cairo_arc(self.0, x + r, y + h - r, r, PI / 2.0, PI);
-            c::cairo_arc(self.0, x + r, y + r, r, PI, 1.5 * PI);
-            c::cairo_close_path(self.0);
-        }
+    /// Arc around (xc, yc), angles in radians (clockwise on screen).
+    pub fn arc(&self, xc: f64, yc: f64, r: f64, a1: f64, a2: f64) {
+        unsafe { c::cairo_arc(self.0, xc, yc, r, a1, a2) }
     }
-    pub fn circle(&self, x: f64, y: f64, r: f64) {
-        unsafe {
-            c::cairo_new_sub_path(self.0);
-            c::cairo_arc(self.0, x, y, r, 0.0, 2.0 * PI);
-        }
+    pub fn new_sub_path(&self) {
+        unsafe { c::cairo_new_sub_path(self.0) }
     }
     pub fn move_to(&self, x: f64, y: f64) {
         unsafe { c::cairo_move_to(self.0, x, y) }
@@ -167,29 +137,6 @@ impl Cr {
         }
     }
 
-    /// Draw `s` scaled into rect (x, y, w, h) — `cover` crops to fill.
-    pub fn image_in(&self, s: &Surface, x: f64, y: f64, w: f64, h: f64, cover: bool) {
-        let (sw, sh) = (s.width() as f64, s.height() as f64);
-        if sw <= 0.0 || sh <= 0.0 || w <= 0.0 || h <= 0.0 {
-            return;
-        }
-        let k = if cover {
-            (w / sw).max(h / sh)
-        } else {
-            (w / sw).min(h / sh)
-        };
-        let (dw, dh) = (sw * k, sh * k);
-        self.save();
-        self.rect(x, y, w, h);
-        self.clip();
-        self.translate(x + (w - dw) / 2.0, y + (h - dh) / 2.0);
-        self.scale(k, k);
-        self.surface(s, 0.0, 0.0, k < 0.5);
-        self.paint();
-        self.restore();
-    }
-
-    /// Draw text with its top-left at (x, y); returns its pixel size.
     pub fn text(&self, x: f64, y: f64, text: &str, font: &str) -> (f64, f64) {
         let (l, w, h) = self.layout(text, font);
         unsafe {
@@ -220,17 +167,6 @@ impl Cr {
             pango::pango_layout_get_pixel_size(l, &mut w, &mut h);
             (l, w as f64, h as f64)
         }
-    }
-
-    /// A label in a rounded pill centred at (cx, cy).
-    pub fn pill(&self, cx: f64, cy: f64, text: &str, font: &str, bg: Rgba, fg: Rgba) {
-        let (w, h) = self.text_size(text, font);
-        let (pw, ph) = (w + 12.0, h + 4.0);
-        self.color(bg);
-        self.rounded(cx - pw / 2.0, cy - ph / 2.0, pw, ph, ph / 2.0);
-        self.fill();
-        self.color(fg);
-        self.text(cx - w / 2.0, cy - h / 2.0, text, font);
     }
 }
 
@@ -299,6 +235,17 @@ impl Surface {
         }
     }
 
+    /// Draw `f` into a new `width` × `height` image (offscreen).
+    pub fn render(width: i32, height: i32, f: impl FnOnce(&Cr)) -> Surface {
+        unsafe {
+            let s = c::cairo_image_surface_create(0, width, height);
+            let cr = c::cairo_create(s);
+            f(&Cr(cr));
+            c::cairo_destroy(cr);
+            Surface(s)
+        }
+    }
+
     pub fn write_png(&self, path: &str) -> bool {
         let p = cs(path);
         unsafe { c::cairo_surface_write_to_png(self.0, p.as_ptr()) == 0 }
@@ -308,68 +255,5 @@ impl Surface {
 impl Drop for Surface {
     fn drop(&mut self) {
         unsafe { c::cairo_surface_destroy(self.0) }
-    }
-}
-
-/// Theme-dependent colours for canvases.
-#[derive(Clone, Copy)]
-pub struct Palette {
-    pub dark: bool,
-    pub bg: Rgba,
-    pub fg: Rgba,
-    pub dim: Rgba,
-    pub accent: Rgba,
-    pub card: Rgba,
-    pub album: Rgba,
-    pub warn: Rgba,
-    pub error: Rgba,
-    pub success: Rgba,
-}
-
-impl Palette {
-    pub fn current() -> Palette {
-        if super::is_dark() {
-            Palette {
-                dark: true,
-                bg: Rgba::hex(0x222226),
-                fg: Rgba::hex(0xffffff),
-                dim: Rgba(1.0, 1.0, 1.0, 0.55),
-                accent: Rgba::hex(0x78aeed),
-                card: Rgba::hex(0x36363a),
-                album: Rgba::hex(0x4a4238),
-                warn: Rgba::hex(0xf8e45c),
-                error: Rgba::hex(0xff7b63),
-                success: Rgba::hex(0x8ff0a4),
-            }
-        } else {
-            Palette {
-                dark: false,
-                bg: Rgba::hex(0xfafafb),
-                fg: Rgba::hex(0x1e1e22),
-                dim: Rgba(0.0, 0.0, 0.0, 0.55),
-                accent: Rgba::hex(0x3584e4),
-                card: Rgba::hex(0xffffff),
-                album: Rgba::hex(0xe8dccb),
-                warn: Rgba::hex(0xc88800),
-                error: Rgba::hex(0xc01c28),
-                success: Rgba::hex(0x26a269),
-            }
-        }
-    }
-}
-
-/// GTK 3 only: paint the widget's themed background.
-pub fn gtk3_background(w: W, cr: &Cr, width: f64, height: f64) {
-    if !is_gtk4() {
-        unsafe {
-            gtk3::gtk_render_background(
-                gtk::gtk_widget_get_style_context(w.0),
-                cr.0,
-                0.0,
-                0.0,
-                width,
-                height,
-            )
-        }
     }
 }

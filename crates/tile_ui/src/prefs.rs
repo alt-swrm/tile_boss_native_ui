@@ -71,16 +71,8 @@ pub fn show() {
     let data_row = tk::action_row("Settings and saved templates", "");
     tk::row_set_subtitle(data_row, &s.dir().display().to_string());
     tk::add(about, data_row);
-    let (ma, mi, mc) = gdl::gtk_version();
     let tk_row = tk::action_row("Toolkit", "");
-    tk::row_set_subtitle(
-        tk_row,
-        &match gdl::tier() {
-            gdl::Tier::Adw(m) => format!("libadwaita 1.{m} on GTK {ma}.{mi}.{mc}"),
-            gdl::Tier::Gtk4 => format!("GTK {ma}.{mi}.{mc} (libadwaita not found)"),
-            gdl::Tier::Gtk3 => format!("GTK {ma}.{mi}.{mc}"),
-        },
-    );
+    tk::row_set_subtitle(tk_row, &tk::sys::toolkit_summary());
     tk::add(about, tk_row);
     let core_row = tk::action_row("Core", "");
     tk::row_set_subtitle(

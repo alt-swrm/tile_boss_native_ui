@@ -110,7 +110,7 @@ Native AppKit UI, no GTK. Same trick as on Linux, Mac-style:
 | optional symbols via `dlsym` | newer APIs via `respondsToSelector:` / availability checks (Ventura is the floor, so few) |
 | Rust code static | Rust code static (Apple has no static libSystem; that's the limit) |
 
-## M0. Seal the platform layer (Linux only, no behaviour change)
+## M0. Seal the platform layer (Linux only, no behaviour change) — ✅ done
 
 Pages must not touch GTK. Today ~100 `gdl::` calls live outside `tk/`
 (app shell, actions, filedlg, export, browser, testing, prefs). Move them
@@ -135,7 +135,7 @@ Ubuntu matrix still passes.
 
 - `tk/` = shared API & pure helpers (`W`, `Align`, `Rgba`, `Palette`,
   `Menu`, `Segmented` logic, icon names) + `#[cfg]`-selected backend:
-  `tk/gtk/…` (current code) or `tk/mac/…`.
+  `tk/gtk/…` (current code) or `tk/mac/…`. *(Split done in M0: shared code in `tk/mod.rs`, `tk/draw.rs`, `tk/input.rs`; GTK in `tk/gtk/`.)*
 - `gdl` becomes a Linux-only dependency; mac backend uses `objc2`,
   `objc2-foundation`, `objc2-app-kit`, `objc2-core-graphics`,
   `objc2-core-text`, `dispatch2` (all bind at link time to system

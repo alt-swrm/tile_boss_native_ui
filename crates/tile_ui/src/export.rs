@@ -123,21 +123,10 @@ pub fn panel() -> W {
 
     let folder_label = tk::label("Choose…").ellipsize_middle().max_width_chars(18);
     let folder = tk::button("", choose_folder).valign(Align::Center);
-    unsafe {
-        let h = tk::hbox(6);
-        tk::add(h, tk::icon("folder-symbolic", 16));
-        tk::add(h, folder_label);
-        if gdl::is_gtk4() {
-            gdl::gtk4::gtk_button_set_child(folder.0, h.0);
-        } else {
-            let old = gdl::gtk3::gtk_container_get_children(folder.0);
-            if !old.is_null() {
-                gdl::gtk3::gtk_widget_destroy((*old).data);
-                gdl::glib::g_slist_free(old);
-            }
-            gdl::gtk3::gtk_container_add(folder.0, h.0);
-        }
-    }
+    let h = tk::hbox(6);
+    tk::add(h, tk::icon("folder-symbolic", 16));
+    tk::add(h, folder_label);
+    tk::set_button_child(folder, h);
     let folder_row = tk::action_row("Output folder", "");
     tk::add(folder_row, folder);
     tk::add(g, folder_row);
@@ -194,7 +183,7 @@ pub fn panel() -> W {
             format.set(if s.format == OutputFormat::Jpeg { 0 } else { 1 });
             quality_row.visible(s.format == OutputFormat::Jpeg);
             tk::set_spin(quality, s.jpeg_quality as f64);
-            if unsafe { gdl::gtk::gtk_widget_has_focus(prefix.0) } == 0 {
+            if !tk::has_focus(prefix) {
                 tk::set_entry(prefix, &s.file_prefix);
             }
             let has_folder = !s.out_dir.is_empty();
@@ -235,7 +224,7 @@ pub fn panel() -> W {
                 progress.visible(e.busy);
                 match e.progress {
                     Some(p) => tk::set_progress(progress, p, None),
-                    None => unsafe { gdl::gtk::gtk_progress_bar_pulse(progress.0) },
+                    None => tk::progress_pulse(progress),
                 }
                 status.visible(e.status.is_some());
                 tk::set_text(status, e.status.as_deref().unwrap_or(""));
@@ -281,11 +270,11 @@ pub fn panel() -> W {
         },
     );
     // Pulse the progress bar while the total isn't known.
-    gdl::timeout(120, move || {
+    tk::sys::timeout(120, move || {
         STATE.with(|e| {
             let e = e.borrow();
             if e.busy && e.progress.is_none() {
-                unsafe { gdl::gtk::gtk_progress_bar_pulse(progress.0) };
+                tk::progress_pulse(progress);
             }
         });
         true
@@ -357,7 +346,7 @@ fn run(
             let mut l = last.lock().unwrap();
             if l.elapsed().as_millis() > 50 || done == total {
                 *l = std::time::Instant::now();
-                gdl::idle_once(move || {
+                tk::sys::idle_once(move || {
                     update(|e| e.progress = (total > 0).then(|| done as f64 / total as f64))
                 });
             }
@@ -365,7 +354,7 @@ fn run(
         let report = job(&progress);
         let assembled = report.as_ref().ok().map(|r| assemble(&template, r));
         let report = report.map_err(|e| e.to_string());
-        gdl::idle_once(move || finished(template, out_dir, report, assembled));
+        tk::sys::idle_once(move || finished(template, out_dir, report, assembled));
     });
 }
 
@@ -460,13 +449,11 @@ fn save_maps(list: &[Assembled], out_dir: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     for a in list {
         let (w, h) = (a.image.width(), a.image.height());
-        let surface = unsafe { gdl::cairo::cairo_image_surface_create(0, w, h) };
-        let cr = Cr(unsafe { gdl::cairo::cairo_create(surface) });
-        cr.surface(&a.image, 0.0, 0.0, false);
-        cr.paint();
-        paint_labels(&cr, a, 1.0);
-        unsafe { gdl::cairo::cairo_destroy(cr.0) };
-        let s = Surface(surface);
+        let s = Surface::render(w, h, |cr| {
+            cr.surface(&a.image, 0.0, 0.0, false);
+            cr.paint();
+            paint_labels(cr, a, 1.0);
+        });
         let name = if a.spread_no == 0 {
             "calibration".to_string()
         } else {
@@ -511,18 +498,8 @@ fn open_folder() {
     if dir.is_empty() {
         return;
     }
-    let c = gdl::cs(&dir);
-    unsafe {
-        let f = gdl::gio::g_file_new_for_path(c.as_ptr());
-        let uri = gdl::take_cstr(gdl::gio::g_file_get_uri(f));
-        gdl::gobject::g_object_unref(f);
-        let u = gdl::cs(&uri);
-        let mut err = std::ptr::null_mut();
-        if gdl::gio::g_app_info_launch_default_for_uri(u.as_ptr(), std::ptr::null_mut(), &mut err)
-            == 0
-        {
-            app().toast(&format!("Cannot open the folder: {}", gdl::take_error(err)));
-        }
+    if let Err(e) = tk::sys::open_path(&dir) {
+        app().toast(&format!("Cannot open the folder: {e}"));
     }
 }
 

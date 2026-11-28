@@ -69,7 +69,7 @@ fn worker(q: Arc<Queue>) {
         let result = tile_core::browse::thumbnail(std::path::Path::new(&key.0), key.1)
             .map(|img| (img.width(), img.height(), img.into_raw()))
             .map_err(|e| e.to_string());
-        gdl::idle_once(move || deliver(key, result));
+        crate::tk::sys::idle_once(move || deliver(key, result));
     }
 }
 

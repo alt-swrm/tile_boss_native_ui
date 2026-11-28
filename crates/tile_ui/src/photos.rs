@@ -97,7 +97,7 @@ pub fn open_photo(path: &str, select: bool) {
                     .map_err(|e| e.to_string())?;
                 Ok((img.width(), img.height(), decode_ms, preview))
             });
-        gdl::idle_once(move || loaded(path, result));
+        tk::sys::idle_once(move || loaded(path, result));
     });
 }
 
@@ -245,7 +245,7 @@ fn reopen_used() {
         v
     };
     if !missing.is_empty() {
-        gdl::idle_once_local(move || {
+        tk::sys::idle_local(move || {
             for p in missing {
                 open_photo(&p, false);
             }
@@ -310,7 +310,7 @@ pub fn page() -> W {
     tk::add(head, busy);
     tk::add(head, add);
     let grid = tk::flow().valign(Align::Start).margins(6, 12, 12, 12);
-    unsafe { gdl::gtk::gtk_flow_box_set_min_children_per_line(grid.0, 2) };
+    tk::flow_min_per_line(grid, 2);
     let none = tk::label("No photos yet")
         .class("dim-label")
         .valign(Align::Center)

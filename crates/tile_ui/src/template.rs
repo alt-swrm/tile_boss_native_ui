@@ -134,7 +134,7 @@ fn section(
         }
         let build = build.clone();
         let scheduled = scheduled.clone();
-        gdl::idle_once_local(move || {
+        tk::sys::idle_local(move || {
             scheduled.set(false);
             tk::clear(container);
             tk::quietly(|| build(container));
@@ -540,7 +540,7 @@ fn library_group() -> W {
         move || {
             let st = app().st.borrow();
             let t = &st.hist.project.template;
-            if !name.0.is_null() && unsafe { gdl::gtk::gtk_widget_has_focus(name.0) } == 0 {
+            if !tk::has_focus(name) {
                 tk::set_entry(name, &t.name);
             }
             delete.sensitive(st.templates.iter().any(|x| x.name == t.name));
@@ -766,18 +766,10 @@ fn chip(id: &str, text: &str, selected: bool, on_remove: Option<Box<dyn Fn()>>) 
     tk::add(c, t);
     if let Some(f) = on_remove {
         let x = tk::icon_button("window-close-symbolic", "Remove pocket", f);
-        remove_flat(x);
+        tk::unflat(x);
         tk::add(c, x);
     }
     c
-}
-
-/// Linked buttons look wrong when one of them is flat.
-fn remove_flat(b: W) {
-    tk::remove_class(b, "flat");
-    if !gdl::is_gtk4() {
-        unsafe { gdl::gtk3::gtk_button_set_relief(b.0, 0) };
-    }
 }
 
 fn build_pages_body(body: W) {
@@ -1396,7 +1388,7 @@ fn build_pocket(holder: W) {
                 Some(&format!("nudge-{idc}")),
             );
         });
-        remove_flat(b);
+        tk::unflat(b);
         tk::add(pad, b);
     }
     tk::add(nudge_row, pad);
@@ -1506,12 +1498,7 @@ fn custom_size(id: &str, spec: SlotSpec) {
                 return;
             }
             let name = tk::entry_text(label).trim().to_string();
-            let (a, b) = unsafe {
-                (
-                    gdl::gtk::gtk_spin_button_get_value(short.0),
-                    gdl::gtk::gtk_spin_button_get_value(long.0),
-                )
-            };
+            let (a, b) = (tk::spin_value(short), tk::spin_value(long));
             if name.is_empty() {
                 return;
             }

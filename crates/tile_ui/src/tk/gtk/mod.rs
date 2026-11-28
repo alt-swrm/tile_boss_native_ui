@@ -1,30 +1,21 @@
-//! A small toolkit-neutral widget layer over GTK 3, GTK 4 and libadwaita.
+//! GTK 3 / GTK 4 / libadwaita backend of the widget layer.
 //!
-//! Pages are written once against these functions; each one picks the right
-//! calls for the loaded tier. Adwaita-only widgets (preferences groups, action
-//! rows, status pages, toasts, dialogs) fall back to plain GTK equivalents.
-//!
-//! Value callbacks are not called for changes made inside [`gdl::quietly`],
-//! so refreshing widgets from state never feeds back into state.
+//! Every function picks the calls for the loaded tier. Adwaita-only widgets
+//! (preferences groups, action rows, status pages, toasts, dialogs) fall back
+//! to plain GTK equivalents.
 
 pub mod draw;
+pub mod files;
 pub mod input;
+pub mod shell;
+pub mod sys;
 
 use gdl::{P, adw, cs, gtk, gtk3, gtk4, is_adw, is_gtk4};
 
 pub use gdl::quietly;
 
-/// A widget pointer (owned by its parent in the widget tree).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct W(pub P);
-
-impl W {
-    pub const NULL: W = W(std::ptr::null_mut());
-
-    pub fn is_null(self) -> bool {
-        self.0.is_null()
-    }
-}
+use super::{Align, Appearance, Menu, MenuEntry, Scheme, W};
+use super::{HORIZONTAL, POLICY_AUTOMATIC, POLICY_NEVER, VERTICAL};
 
 /// How `add` puts a child into a container (stored on the container).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -92,23 +83,6 @@ fn shown(w: P) -> W {
     }
     W(w)
 }
-
-// --- Enums -------------------------------------------------------------------
-
-pub const HORIZONTAL: i32 = 0;
-pub const VERTICAL: i32 = 1;
-
-#[derive(Clone, Copy)]
-pub enum Align {
-    Fill = 0,
-    Start = 1,
-    End = 2,
-    Center = 3,
-}
-
-pub const POLICY_ALWAYS: i32 = 0;
-pub const POLICY_AUTOMATIC: i32 = 1;
-pub const POLICY_NEVER: i32 = 2;
 
 // --- Common widget setters ----------------------------------------------------
 
@@ -982,55 +956,6 @@ pub fn toggle_active(b: W) -> bool {
     unsafe { gtk::gtk_toggle_button_get_active(b.0) != 0 }
 }
 
-/// Mutually exclusive toggle buttons (a segmented control).
-pub struct Segmented {
-    pub widget: W,
-    buttons: Vec<W>,
-}
-
-impl Segmented {
-    pub fn new(items: &[&str], selected: usize, f: impl Fn(usize) + 'static) -> Segmented {
-        let row = linked();
-        let f = std::rc::Rc::new(f);
-        let buttons: std::rc::Rc<std::cell::RefCell<Vec<W>>> = Default::default();
-        for (i, it) in items.iter().enumerate() {
-            let f = f.clone();
-            let bs = buttons.clone();
-            let b = toggle(it, i == selected, move |on| {
-                let bs = bs.borrow();
-                if on {
-                    quietly(|| {
-                        for (j, b) in bs.iter().enumerate() {
-                            if j != i {
-                                set_toggle(*b, false);
-                            }
-                        }
-                    });
-                    f(i);
-                } else {
-                    // Clicking the active one keeps it active.
-                    quietly(|| set_toggle(bs[i], true));
-                }
-            });
-            add(row, b);
-            buttons.borrow_mut().push(b);
-        }
-        let list = buttons.borrow().clone();
-        Segmented {
-            widget: row,
-            buttons: list,
-        }
-    }
-
-    pub fn set(&self, i: usize) {
-        quietly(|| {
-            for (j, b) in self.buttons.iter().enumerate() {
-                set_toggle(*b, j == i);
-            }
-        })
-    }
-}
-
 pub fn check(text: &str, active: bool, f: impl Fn(bool) + 'static) -> W {
     let c = cs(text);
     let b = unsafe { gtk::gtk_check_button_new_with_label(c.as_ptr()) };
@@ -1269,43 +1194,32 @@ pub fn text_view(text: &str) -> W {
 
 // --- Menus & popovers --------------------------------------------------------------
 
-/// A GMenu built from (label, detailed action) pairs; "" label = section break.
-pub struct Menu(pub P);
-
-impl Menu {
-    pub fn new() -> Menu {
-        Menu(unsafe { gdl::gio::g_menu_new() })
-    }
-
-    pub fn item(self, label: &str, action: &str) -> Menu {
-        let l = cs(label);
-        let a = cs(action);
-        unsafe { gdl::gio::g_menu_append(self.0, l.as_ptr(), a.as_ptr()) };
-        self
-    }
-
-    pub fn section(self, label: Option<&str>, section: Menu) -> Menu {
-        let l = label.map(cs);
-        unsafe {
-            gdl::gio::g_menu_append_section(
-                self.0,
-                l.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
-                section.0,
-            )
-        };
-        self
-    }
-
-    pub fn submenu(self, label: &str, sub: Menu) -> Menu {
-        let l = cs(label);
-        unsafe { gdl::gio::g_menu_append_submenu(self.0, l.as_ptr(), sub.0) };
-        self
-    }
-}
-
-impl Default for Menu {
-    fn default() -> Self {
-        Self::new()
+/// A GMenu for `menu` (actions are `app.<name>`).
+pub fn gmenu(menu: &Menu) -> P {
+    unsafe {
+        let m = gdl::gio::g_menu_new();
+        for e in &menu.0 {
+            match e {
+                MenuEntry::Item(label, action) => {
+                    let l = cs(label);
+                    let a = cs(&format!("app.{action}"));
+                    gdl::gio::g_menu_append(m, l.as_ptr(), a.as_ptr());
+                }
+                MenuEntry::Section(label, sub) => {
+                    let l = label.as_deref().map(cs);
+                    gdl::gio::g_menu_append_section(
+                        m,
+                        l.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
+                        gmenu(sub),
+                    );
+                }
+                MenuEntry::Submenu(label, sub) => {
+                    let l = cs(label);
+                    gdl::gio::g_menu_append_submenu(m, l.as_ptr(), gmenu(sub));
+                }
+            }
+        }
+        m
     }
 }
 
@@ -1313,7 +1227,7 @@ pub fn menu_button(icon_name: &str, tip: &str, menu: Menu) -> W {
     let b = unsafe { gtk::gtk_menu_button_new() };
     shown(b);
     unsafe {
-        gtk::gtk_menu_button_set_menu_model(b, menu.0);
+        gtk::gtk_menu_button_set_menu_model(b, gmenu(&menu));
         let c = cs(icon_name);
         if is_gtk4() {
             gtk4::gtk_menu_button_set_icon_name(b, c.as_ptr());
@@ -1492,13 +1406,6 @@ pub fn load_css(css: &str) {
 }
 
 // --- Color scheme --------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scheme {
-    System,
-    Light,
-    Dark,
-}
 
 pub fn set_scheme(s: Scheme) {
     if is_adw() {
@@ -1732,7 +1639,7 @@ pub fn on_destroy(win: W, f: impl Fn() + 'static) {
 /// Escape closes the window.
 pub fn close_on_escape(win: W) {
     input::on_key(win, move |key, _mods| {
-        if key == input::KEY_ESCAPE {
+        if key == crate::tk::input::KEY_ESCAPE {
             close(win);
             true
         } else {
@@ -1742,13 +1649,6 @@ pub fn close_on_escape(win: W) {
 }
 
 // --- Alert dialogs ---------------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Appearance {
-    Default,
-    Suggested,
-    Destructive,
-}
 
 /// A message with buttons; `f` gets the id of the button chosen (or the
 /// first id — the cancel response — when dismissed).
@@ -1918,4 +1818,97 @@ fn first_child_label(b: W) -> Option<W> {
         };
         (!c.is_null()).then_some(W(c))
     }
+}
+
+// --- Small helpers pages need ----------------------------------------------------
+
+/// Whether `w` has keyboard focus (don't overwrite what the user types).
+pub fn has_focus(w: W) -> bool {
+    unsafe { gtk::gtk_widget_has_focus(w.0) != 0 }
+}
+
+pub fn spin_value(s: W) -> f64 {
+    unsafe { gtk::gtk_spin_button_get_value(s.0) }
+}
+
+/// Replace a button's content with `child`.
+pub fn set_button_child(b: W, child: W) {
+    unsafe {
+        if is_gtk4() {
+            gtk4::gtk_button_set_child(b.0, child.0);
+        } else {
+            let old = gtk3_bin_child(b.0);
+            if !old.is_null() {
+                gtk3::gtk_widget_destroy(old);
+            }
+            gtk3::gtk_container_add(b.0, child.0);
+        }
+    }
+}
+
+/// Undo [`flat`] (linked buttons look wrong when one is flat).
+pub fn unflat(b: W) {
+    remove_class(b, "flat");
+    if !is_gtk4() {
+        unsafe { gtk3::gtk_button_set_relief(b.0, 0) };
+    }
+}
+
+/// Animate a progress bar whose total isn't known.
+pub fn progress_pulse(p: W) {
+    unsafe { gtk::gtk_progress_bar_pulse(p.0) }
+}
+
+/// At least `n` children per line in a flow box.
+pub fn flow_min_per_line(f: W, n: u32) {
+    unsafe { gtk::gtk_flow_box_set_min_children_per_line(f.0, n) }
+}
+
+/// Scroll a scrolled window back to the top.
+pub fn scroll_to_top(s: W) {
+    unsafe {
+        let vadj = gtk::gtk_scrolled_window_get_vadjustment(s.0);
+        gtk::gtk_adjustment_set_value(vadj, 0.0);
+    }
+}
+
+/// Call `f` when a scrolled window scrolls vertically.
+pub fn on_scrolled(s: W, f: impl Fn() + 'static) {
+    let vadj = unsafe { gtk::gtk_scrolled_window_get_vadjustment(s.0) };
+    gdl::on(vadj, "value-changed", f);
+}
+
+/// Is `child` (somewhere inside `content`, the scrolled window's child)
+/// within `margin` px of the visible part of scrolled window `s`?
+pub fn in_view(s: W, content: W, child: W, margin: f64) -> bool {
+    unsafe {
+        let vadj = gtk::gtk_scrolled_window_get_vadjustment(s.0);
+        let (v, page) = (
+            gtk::gtk_adjustment_get_value(vadj),
+            gtk::gtk_adjustment_get_page_size(vadj),
+        );
+        let y = if is_gtk4() {
+            let (mut x, mut y) = (0.0, 0.0);
+            if gtk4::gtk_widget_translate_coordinates(child.0, content.0, 0.0, 0.0, &mut x, &mut y)
+                == 0
+            {
+                return true;
+            }
+            y
+        } else {
+            let (mut x, mut y) = (0, 0);
+            if gtk3::gtk_widget_translate_coordinates(child.0, content.0, 0, 0, &mut x, &mut y) == 0
+            {
+                return true;
+            }
+            y as f64
+        };
+        let h = child.height() as f64;
+        y + h >= v - margin && y <= v + page + margin
+    }
+}
+
+/// Call `f` when `w` is destroyed.
+pub fn on_widget_destroy(w: W, f: impl Fn() + 'static) {
+    gdl::on(w.0, "destroy", f);
 }

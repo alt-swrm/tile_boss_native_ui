@@ -1409,8 +1409,18 @@ fn build_pocket(holder: W) {
         tk::add(pad, b);
     }
     tk::add(nudge_row, pad);
+    let idc = id.clone();
+    let reset = tk::button("Reset", move || {
+        let t = template();
+        apply(edit::set_nudge(&t, &idc, 0.0, 0.0), None);
+    })
+    .valign(Align::Center);
+    tk::add(nudge_row, reset);
     tk::add(g, nudge_row);
-    let nv = tk::action_row("Nudge amount", "");
+    // A plain row, not an action row: next to two spin buttons an action
+    // row's title gets squeezed to one letter per line in a narrow panel.
+    let nv = tk::hbox(6).margins(8, 12, 8, 12);
+    tk::add(nv, tk::label("Offset (mm)").xalign(0.0).hexpand(true));
     let mut nudge_spins = Vec::new();
     for axis in 0..2 {
         let idc = id.clone();
@@ -1433,14 +1443,7 @@ fn build_pocket(holder: W) {
         tk::add(nv, s);
         nudge_spins.push(s);
     }
-    let idc = id.clone();
-    let reset = tk::button("Reset", move || {
-        let t = template();
-        apply(edit::set_nudge(&t, &idc, 0.0, 0.0), None);
-    })
-    .valign(Align::Center);
-    tk::add(nv, reset);
-    tk::add(g, nv);
+    tk::add(g, tk::list_row(nv));
     tk::add(holder, g);
 
     // Live values.

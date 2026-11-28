@@ -1803,7 +1803,11 @@ pub fn modal_window(parent: W, title: &str, width: i32, height: i32) -> (W, W, W
     let header = header_bar(None);
     let content = vbox(0).expand();
     // macOS 13 renamed Preferences to Settings (menu: "Settings…").
-    let title = if title == "Preferences" { "Settings" } else { title };
+    let title = if title == "Preferences" {
+        "Settings"
+    } else {
+        title
+    };
     let win = new_window(title, width as f64, height as f64, content);
     reg::with(win, |e| {
         e.num[0] = width as f64;

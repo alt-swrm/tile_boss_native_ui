@@ -18,19 +18,23 @@ for v in $versions; do
   script="open:/fixtures/photo.jpg;wait:800;shot:/out/photos.png;tab:album;pocket:L-c1-r1;wait:600;shot:/out/album.png"
   script+=";tab:spreads;select:$ids;assign;wait:800;shot:/out/spreads.png;export:/out/export;wait:500"
   script+=";browser:/fixtures;wait:1500;shot:/out/browser.png;wait:200;quit"
+  # GTK 4.6 (22.04) with its GL renderer on Mesa llvmpipe stalls when the
+  # machine has <= 2 cores (GitHub runners, headless VMs): use cairo there.
+  gsk=${GSK_RENDERER:-}
+  [ "$v" = 22.04 ] && gsk=${GSK_RENDERER:-cairo}
   script2="prefs;wait:800;shot:/out/prefs.png;about;wait:800;shot:/out/about.png;quit"
-  timeout 180 docker run --rm -u "$(id -u):$(id -g)" \
+  timeout 180 docker run ${TB_DOCKER_OPTS:-} --rm -u "$(id -u):$(id -g)" \
     -v "$bin":/usr/local/bin/tile-boss:ro \
     -v "$root/tests/fixtures":/fixtures:ro \
     -v "$out":/out \
-    -e HOME=/tmp -e TB_DATA_DIR=/tmp/data -e TB_VERBOSE=1 -e TB_SCRIPT="$script" \
+    -e HOME=/tmp -e TB_DATA_DIR=/tmp/data -e TB_VERBOSE=1 -e GSK_RENDERER="$gsk" -e TB_SCRIPT="$script" \
     tile-boss-test:$v \
     bash -c 'Xvfb :5 -screen 0 1500x950x24 -nolisten tcp 2>/dev/null & sleep 1; DISPLAY=:5 timeout 120 tile-boss' > "$out/log.txt" 2>&1
   rc=$?
   # Dialogs (fallbacks differ per libadwaita version).
-  timeout 120 docker run --rm -u "$(id -u):$(id -g)" \
+  timeout 120 docker run ${TB_DOCKER_OPTS:-} --rm -u "$(id -u):$(id -g)" \
     -v "$bin":/usr/local/bin/tile-boss:ro -v "$out":/out \
-    -e HOME=/tmp -e TB_DATA_DIR=/tmp/data -e TB_SCRIPT="$script2" \
+    -e HOME=/tmp -e TB_DATA_DIR=/tmp/data -e GSK_RENDERER="$gsk" -e TB_SCRIPT="$script2" \
     tile-boss-test:$v \
     bash -c 'Xvfb :5 -screen 0 1500x950x24 -nolisten tcp 2>/dev/null & sleep 1; DISPLAY=:5 timeout 60 tile-boss' >> "$out/log.txt" 2>&1 || rc=1
   files=$(find "$out/export" -name '*.jpg' 2>/dev/null | wc -l)

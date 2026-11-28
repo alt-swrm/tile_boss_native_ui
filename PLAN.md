@@ -47,8 +47,9 @@ crates/gdl/        dynlib! macro + symbol tables (glib, gobject, gio, cairo, pan
 crates/tile_ui/
   model/           edit (template edits), geom (viewport, placement maths, snapping),
                    project (undo/redo history, editor selection), settings — unit-tested
-  tk/              widget layer: one function per widget, three implementations;
-                   input (controllers), draw (cairo, surfaces, palette)
+  tk/              widget layer: one function per widget; shared code in tk/*.rs,
+                   backends tk/gtk (GTK 3 / GTK 4 / adw) and tk/mac (AppKit);
+                   input (controllers), draw (cairo / CoreGraphics, surfaces, palette)
   app, actions     window, view stack, header bar, menu, shortcuts, project files
   photos, browser  library + Photos tab; built-in photo browser with lazy thumbnails
   template         Album tab: schematic (select, freeform drag + snapping), panels
@@ -131,7 +132,36 @@ behind toolkit-neutral `tk` APIs:
 Done when `grep gdl:: crates/tile_ui/src --exclude-dir=tk` is empty and the
 Ubuntu matrix still passes.
 
-## M1. Backend split + Mac CI skeleton
+## M1. Backend split + Mac CI skeleton — ✅ done (2026-11-28)
+
+Status: `gdl` is a non-macOS dependency; `tk/mod.rs` picks `tk/gtk` or
+`tk/mac` by `cfg(target_os = "macos")`. `tk/mac` implements the whole tk
+API on AppKit and runs all three tabs, Preferences and export on the
+macOS 15 Intel / macOS 15 arm / macOS 26 runners (screenshots in the
+`mac-run-*` artifacts). Decisions and leftovers:
+
+- Layout spike → own frame-based box layout (`tk/mac/layout.rs`): GTK
+  min/natural sizes, height-for-width for wrapped labels, GtkBox space
+  distribution, align/margins, expand propagation. No Auto Layout, no
+  NSStackView.
+- `tk/mac/reg.rs`: per-view registry (layout props, kind, callbacks,
+  destroy hooks). `clear`/`remove`/window close run `on_widget_destroy`
+  hooks and release the registry's retain after the event.
+- Text in canvases via `NSString` drawing on the current `NSGraphicsContext`
+  (no CoreText crate needed); pango font strings → system font, pt × 4/3.
+- Main window: unified `NSToolbar` (undo/redo, centred segmented page
+  switcher); the hamburger menu becomes the Mac menu bar (app menu, File,
+  Edit with standard cut/copy/paste/select-all, Window, Help); accelerators
+  → key equivalents (⌘ for `<Primary>`); only the first accelerator per
+  action so far.
+- Modal windows are plain titled windows (no sheet) with a header row;
+  alerts are `NSAlert` sheets; About is the standard About panel.
+- `tool/mac/check_macho.sh`: minos 13.0 and only `/usr/lib` +
+  `/System/Library/Frameworks` (CI, debug build).
+- TODO (M2+): expander rows, scale marks, activatable rows, extra
+  accelerators, real grouped-row / sidebar look, progress text inside the
+  bar, sheets for modal windows, UTType filters, scroll-delta tuning.
+
 
 - `tk/` = shared API & pure helpers (`W`, `Align`, `Rgba`, `Palette`,
   `Menu`, `Segmented` logic, icon names) + `#[cfg]`-selected backend:

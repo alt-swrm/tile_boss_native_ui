@@ -10,8 +10,13 @@ Rust remake of `../tile_boss` (Flutter). Design and status: `PLAN.md`.
   ones go in `optional { }` and are checked with `<lib>::has::name()`.
   Check signatures against both GTK versions (e.g. `gtk_widget_translate_coordinates`
   takes ints in GTK 3, doubles in GTK 4).
-- Pages use `crates/tile_ui/src/tk` only (works on adw, GTK 4 and GTK 3); a
-  new widget kind gets a tk function with all three paths.
+- Pages use `crates/tile_ui/src/tk` only (works on adw, GTK 4, GTK 3 and
+  AppKit); a new widget kind gets a tk function in `tk/gtk` (all three GTK
+  paths) and in `tk/mac`. Type-check the Mac side from Linux with
+  `cargo clippy --target x86_64-apple-darwin --all-targets -- -D warnings`;
+  it only runs on the macOS CI (`macos.yml`, screenshots as artifacts).
+- `tk/mac` must not use APIs newer than macOS 13 (minos 13.0, checked by
+  `tool/mac/check_macho.sh`).
 - Pure logic lives in `tile_core` or `tile_ui/src/model` with unit tests.
 - State: `app().st` (RefCell). Mutate, drop the borrow, then
   `app().notify(&[Topic::...])`. Refreshers run inside `tk::quietly`, so tk

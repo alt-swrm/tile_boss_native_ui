@@ -81,7 +81,7 @@ pub fn open_project() {
     filedlg::open(
         DialogKind::Project,
         "Open Project",
-        Some(&filedlg::ALBUMS),
+        &[filedlg::ALBUMS, filedlg::OLD_JSON],
         false,
         |paths| {
             if let Some(p) = paths.first() {
@@ -156,7 +156,7 @@ pub fn save_project(ask: bool) {
             filedlg::save(
                 DialogKind::Project,
                 "Save Project",
-                Some(&filedlg::ALBUMS),
+                &[filedlg::ALBUMS],
                 &name,
                 |p| write_project(&doc::ensure_ext(&p, doc::ALBUM_EXT)),
             );

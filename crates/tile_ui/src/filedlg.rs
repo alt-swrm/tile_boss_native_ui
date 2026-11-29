@@ -12,16 +12,21 @@ pub const IMAGES: Filter = Filter {
     ],
 };
 
-/// Albums (projects); `.json` from older versions and the Flutter app.
 pub const ALBUMS: Filter = Filter {
     name: "Tile Boss albums",
-    patterns: &["*.tbalbum", "*.TBALBUM", "*.json", "*.JSON"],
+    patterns: &["*.tbalbum", "*.TBALBUM"],
 };
 
-/// Album layouts (templates); `.json` from older versions and the Flutter app.
 pub const LAYOUTS: Filter = Filter {
     name: "Album layouts",
-    patterns: &["*.tblayout", "*.TBLAYOUT", "*.json", "*.JSON"],
+    patterns: &["*.tblayout", "*.TBLAYOUT"],
+};
+
+/// Albums and layouts saved by older versions and the Flutter app; a
+/// second choice in the open dialogs' filter menu.
+pub const OLD_JSON: Filter = Filter {
+    name: "Older files (.json)",
+    patterns: &["*.json", "*.JSON"],
 };
 
 fn last_dir(kind: DialogKind) -> Option<String> {
@@ -36,7 +41,7 @@ fn remember(kind: DialogKind, path: &str, is_dir: bool) {
 pub fn open(
     kind: DialogKind,
     title: &str,
-    filter: Option<&Filter>,
+    filters: &[Filter<'_>],
     many: bool,
     f: impl Fn(Vec<String>) + 'static,
 ) {
@@ -45,7 +50,7 @@ pub fn open(
         app().window.get(),
         title,
         dir.as_deref(),
-        filter,
+        filters,
         many,
         move |paths| {
             if let Some(p) = paths.first() {
@@ -60,7 +65,7 @@ pub fn open(
 pub fn save(
     kind: DialogKind,
     title: &str,
-    filter: Option<&Filter>,
+    filters: &[Filter<'_>],
     name: &str,
     f: impl Fn(String) + 'static,
 ) {
@@ -69,7 +74,7 @@ pub fn save(
         app().window.get(),
         title,
         dir.as_deref(),
-        filter,
+        filters,
         name,
         move |p| {
             remember(kind, &p, false);

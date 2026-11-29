@@ -42,14 +42,14 @@ pub fn open(
     parent: W,
     title: &str,
     initial: Option<&str>,
-    filter: Option<&Filter>,
+    filters: &[Filter<'_>],
     many: bool,
     f: impl Fn(Vec<String>) + 'static,
 ) {
     run(
         parent,
         title,
-        filter,
+        filters,
         if many { Mode::OpenMany } else { Mode::Open },
         None,
         initial,
@@ -62,14 +62,14 @@ pub fn save(
     parent: W,
     title: &str,
     initial: Option<&str>,
-    filter: Option<&Filter>,
+    filters: &[Filter<'_>],
     name: &str,
     f: impl Fn(String) + 'static,
 ) {
     run(
         parent,
         title,
-        filter,
+        filters,
         Mode::Save,
         Some(name),
         initial,
@@ -83,7 +83,7 @@ pub fn save(
 
 /// Pick a folder.
 pub fn folder(parent: W, title: &str, initial: Option<&str>, f: impl Fn(String) + 'static) {
-    run(parent, title, None, Mode::Folder, None, initial, move |v| {
+    run(parent, title, &[], Mode::Folder, None, initial, move |v| {
         if let Some(p) = v.into_iter().next() {
             f(p)
         }
@@ -93,7 +93,7 @@ pub fn folder(parent: W, title: &str, initial: Option<&str>, f: impl Fn(String) 
 fn run(
     parent: W,
     title: &str,
-    filter: Option<&Filter>,
+    filters: &[Filter<'_>],
     mode: Mode,
     name: Option<&str>,
     initial: Option<&str>,
@@ -123,10 +123,19 @@ fn run(
                 let c = cs(n);
                 gtk4::gtk_file_dialog_set_initial_name(d, c.as_ptr());
             }
-            if let Some(fl) = filter {
-                let ff = make_filter(fl);
-                gtk4::gtk_file_dialog_set_default_filter(d, ff);
-                gobject::g_object_unref(ff);
+            if !filters.is_empty() {
+                // The list is the dialog's filter menu; the first is chosen.
+                let store = gio::g_list_store_new(gtk::gtk_file_filter_get_type());
+                for fl in filters {
+                    let ff = make_filter(fl);
+                    gio::g_list_store_append(store, ff);
+                    gobject::g_object_unref(ff);
+                }
+                gtk4::gtk_file_dialog_set_filters(d, store);
+                gobject::g_object_unref(store);
+                let first = make_filter(&filters[0]);
+                gtk4::gtk_file_dialog_set_default_filter(d, first);
+                gobject::g_object_unref(first);
             }
             let (cb, data) = gdl::async_callback(move |src, res| {
                 let mut err = std::ptr::null_mut();
@@ -194,7 +203,8 @@ fn run(
         if mode == Mode::OpenMany {
             gtk::gtk_file_chooser_set_select_multiple(d, 1);
         }
-        if let Some(fl) = filter {
+        // The first filter added is the chosen one.
+        for fl in filters {
             gtk::gtk_file_chooser_add_filter(d, make_filter(fl));
         }
         if let Some(n) = name {

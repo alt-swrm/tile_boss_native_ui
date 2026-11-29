@@ -704,7 +704,7 @@ fn selection_group() -> W {
                     crate::filedlg::open(
                         crate::model::settings::DialogKind::Photos,
                         "Open Photo",
-                        Some(&crate::filedlg::IMAGES),
+                        &[crate::filedlg::IMAGES],
                         false,
                         done,
                     );

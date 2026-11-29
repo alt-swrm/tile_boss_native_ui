@@ -631,7 +631,7 @@ fn import_template() {
     filedlg::open(
         DialogKind::Template,
         "Import Template",
-        Some(&filedlg::LAYOUTS),
+        &[filedlg::LAYOUTS, filedlg::OLD_JSON],
         false,
         |paths| {
             let Some(p) = paths.first() else { return };
@@ -662,7 +662,7 @@ fn export_template() {
     filedlg::save(
         DialogKind::Template,
         "Export Template",
-        Some(&filedlg::LAYOUTS),
+        &[filedlg::LAYOUTS],
         &doc::suggest_name(None, &safe, doc::LAYOUT_EXT),
         move |p| {
             let p = doc::ensure_ext(&p, doc::LAYOUT_EXT);

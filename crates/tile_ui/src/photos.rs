@@ -154,7 +154,7 @@ pub fn pick_photos() {
         filedlg::open(
             DialogKind::Photos,
             "Open Photos",
-            Some(&filedlg::IMAGES),
+            &[filedlg::IMAGES],
             true,
             open,
         );

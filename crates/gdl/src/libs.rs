@@ -89,6 +89,8 @@ dynlib! {
         fn g_file_get_path(file: P) -> *mut std::ffi::c_char;
         fn g_list_model_get_n_items(list: P) -> u32;
         fn g_list_model_get_item(list: P, position: u32) -> P;
+        fn g_list_store_new(item_type: GType) -> P;
+        fn g_list_store_append(store: P, item: P);
         fn g_app_info_launch_default_for_uri(uri: S, ctx: P, error: *mut *mut GError) -> B;
         fn g_file_get_uri(file: P) -> *mut std::ffi::c_char;
     }
@@ -366,6 +368,7 @@ dynlib! {
         fn gtk_file_chooser_set_current_name(c: P, name: S);
         fn gtk_file_chooser_get_file(c: P) -> P;
         fn gtk_file_filter_new() -> P;
+        fn gtk_file_filter_get_type() -> GType;
         fn gtk_file_filter_add_pattern(f: P, pattern: S);
         fn gtk_file_filter_add_mime_type(f: P, mime: S);
         fn gtk_file_filter_set_name(f: P, name: S);

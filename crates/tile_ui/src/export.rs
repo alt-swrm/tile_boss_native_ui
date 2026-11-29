@@ -649,7 +649,7 @@ pub fn show_result() {
     });
     tk::header_end(header, lab);
     let (z4, p4) = (zoom.clone(), pan.clone());
-    let reset = tk::icon_button("zoom-original-symbolic", "Fit", move || {
+    let reset = tk::icon_text_button("zoom-fit-best-symbolic", "Fit", move || {
         z4.set(1.0);
         p4.set((0.0, 0.0));
         area.redraw();

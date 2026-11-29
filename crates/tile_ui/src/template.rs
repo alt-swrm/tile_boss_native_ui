@@ -828,7 +828,7 @@ fn build_pages_body(body: W) {
         );
         tk::add(
             body,
-            tk::label("Drag pockets on the album; they snap to other pockets and to the gaps below (hold Alt to place freely).")
+            tk::label("Drag pockets on the album; they snap to other pockets, spaced by the snap gaps below (hold Alt to place freely). Changing a snap gap doesn't move pockets already placed.")
                 .class("dim-label")
                 .class("caption")
                 .wrap()
@@ -1119,15 +1119,15 @@ fn measurements_group() -> W {
         let t = &st.hist.project.template;
         let l = edit::page_of(t, st.tmpl.edit_page);
         let free = l.freeform.is_some();
-        tk::row_set_title(
-            col_row,
-            if free {
-                "Gap side by side"
-            } else {
-                "Column gap"
-            },
-        );
-        tk::row_set_title(row_row, if free { "Gap stacked" } else { "Row gap" });
+        // Freeform pockets sit where they were dragged: the gaps only set
+        // the spacing that dragging snaps to (explained above the pockets).
+        let (col_title, row_title) = if free {
+            ("Snap gap side by side", "Snap gap stacked")
+        } else {
+            ("Column gap", "Row gap")
+        };
+        tk::row_set_title(col_row, col_title);
+        tk::row_set_title(row_row, row_title);
         tk::row_set_title(
             align_row,
             if free {

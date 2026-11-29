@@ -7,6 +7,7 @@
 //! | `wait:MS` | wait |
 //! | `open:PATH[,PATH…]` | open photos |
 //! | `project:PATH` | load a project |
+//! | `new` | start a new project (no prompt) |
 //! | `tab:photos\|album\|spreads` | switch tab |
 //! | `select:ID[,ID…]` | select pockets on the current spread |
 //! | `assign` | put the selected photo on the selected pockets |
@@ -85,6 +86,7 @@ fn next() {
             }
         }
         "project" => crate::actions::load_project_file(arg),
+        "new" => crate::actions::new_project_now(),
         "tab" => a.show_tab(match arg {
             "album" => Tab::Album,
             "spreads" => Tab::Spreads,

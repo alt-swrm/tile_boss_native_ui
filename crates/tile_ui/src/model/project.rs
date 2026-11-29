@@ -129,6 +129,14 @@ impl History {
         self.revision += 1;
     }
 
+    /// Start over: one empty spread on album `t`, no undo history.
+    pub fn reset(&mut self, t: AlbumTemplate) {
+        self.load(Project {
+            template: t,
+            spreads: vec![SpreadPlan::default()],
+        });
+    }
+
     /// Start with `t` instead of the default preset (no undo step), unless
     /// the project was already edited or loaded.
     pub fn restore_template(&mut self, t: AlbumTemplate) {
@@ -373,6 +381,21 @@ mod tests {
 
     fn ids(v: &[&str]) -> BTreeSet<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn reset_keeps_album_and_drops_spreads_and_history() {
+        let mut h = History::new();
+        let mut t = h.project.template.clone();
+        t.name = "Mine".into();
+        h.set_template(t.clone(), None);
+        h.add_spread(None);
+        let rev = h.revision;
+        h.reset(t.clone());
+        assert_eq!(h.project.template, t);
+        assert_eq!(h.project.spreads, vec![SpreadPlan::default()]);
+        assert!(!h.can_undo() && !h.can_redo());
+        assert!(h.revision > rev);
     }
 
     #[test]

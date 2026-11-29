@@ -140,8 +140,11 @@ fn loaded(path: String, result: Decoded) {
     {
         let mut st = a.st.borrow_mut();
         let lib = &mut st.lib;
+        if !lib.in_flight.remove(&path) {
+            // Dropped by `close_all` while decoding.
+            return;
+        }
         lib.loading = lib.loading.saturating_sub(1);
-        lib.in_flight.remove(&path);
         let select = lib.select_when_loaded.remove(&path);
         match result {
             Ok((w, h, ms, preview)) => {
@@ -238,6 +241,15 @@ pub fn remove_photo_now(path: &str) {
         a.edit(|h| h.remove_photo_everywhere(path));
     }
     close_photo(path);
+}
+
+/// Close every photo (new project). Photos still decoding are dropped
+/// when they arrive.
+pub fn close_all() {
+    let a = app();
+    a.st.borrow_mut().lib = Library::default();
+    a.notify(&[Topic::Library]);
+    tile_core::imaging::trim_heap();
 }
 
 /// Close `path` and free its memory. The selection moves to the neighbour.

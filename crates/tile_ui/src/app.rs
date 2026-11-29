@@ -299,6 +299,7 @@ fn activate() {
         .section(
             None,
             tk::Menu::new()
+                .item("New Project", "new-project")
                 .item("Open Photos…", "open-photos")
                 .item("Open Project…", "open-project")
                 .item("Save Project", "save-project")

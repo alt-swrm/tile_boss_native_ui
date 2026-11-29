@@ -23,6 +23,7 @@ pub fn install(win: W) {
         app().show_tab(Tab::Photos);
         crate::photos::pick_photos();
     });
+    tk::shell::action("new-project", &["<Primary>n"], new_project);
     tk::shell::action("open-project", &["<Primary><Shift>o"], open_project);
     tk::shell::action("save-project", &["<Primary>s"], || save_project(false));
     tk::shell::action("save-project-as", &["<Primary><Shift>s"], || {
@@ -76,6 +77,51 @@ pub fn delete_selection() {
 }
 
 // --- Project files -------------------------------------------------------------------
+
+/// Start over with the current album: asks first when there are unsaved changes.
+pub fn new_project() {
+    let a = app();
+    let dirty = {
+        let st = a.st.borrow();
+        st.hist.revision != st.saved_revision
+    };
+    if !dirty {
+        new_project_now();
+        return;
+    }
+    tk::alert(
+        a.window.get(),
+        "Start a new project?",
+        "The current project has unsaved changes. They will be lost, and its photos closed. The album setup is kept.",
+        &[
+            ("cancel", "Cancel", tk::Appearance::Default),
+            ("discard", "Discard Changes", tk::Appearance::Destructive),
+        ],
+        None,
+        |id| {
+            if id == "discard" {
+                new_project_now();
+            }
+        },
+    );
+}
+
+/// [`new_project`] without asking: one empty spread on the current album,
+/// no undo history, all photos closed.
+pub fn new_project_now() {
+    let a = app();
+    {
+        let mut st = a.st.borrow_mut();
+        let t = st.hist.project.template.clone();
+        st.hist.reset(t);
+        st.sel.show_spread(0);
+        st.project_path = None;
+        st.saved_revision = st.hist.revision;
+    }
+    a.notify(&[Topic::Project, Topic::Selection]);
+    crate::photos::close_all();
+    a.show_tab(Tab::Photos);
+}
 
 pub fn open_project() {
     filedlg::open(
@@ -216,6 +262,7 @@ pub fn about() {
 pub fn shortcuts() {
     let rows = [
         ("Open photos", "Ctrl+O"),
+        ("New project", "Ctrl+N"),
         ("Open project", "Ctrl+Shift+O"),
         ("Save project", "Ctrl+S"),
         ("Save project as", "Ctrl+Shift+S"),

@@ -1,4 +1,4 @@
-//! Preferences: appearance, photo picker, storage.
+//! Preferences: appearance, photo picker, performance, storage.
 
 use crate::app::{Topic, app};
 use crate::model::settings::{ThemeMode, ThumbSize};
@@ -67,6 +67,18 @@ pub fn show() {
     );
     tk::add(picker, hidden_row);
 
+    let perf = tk::group("Performance", "");
+    let (at_once_row, _) = tk::spin_row(
+        "Photos at once when exporting",
+        "More is faster but needs memory for each photo at full size: about 150 MB for 50 MP",
+        (1.0, tile_core::export::MAX_PHOTOS_AT_ONCE as f64, 1.0),
+        0,
+        s.export.photos_at_once as f64,
+        "",
+        |v| change(|s| s.export.photos_at_once = v as u32),
+    );
+    tk::add(perf, at_once_row);
+
     let about = tk::group("Storage", "");
     let data_row = tk::action_row("Settings and saved templates", "");
     tk::row_set_subtitle(data_row, &s.dir().display().to_string());
@@ -89,6 +101,7 @@ pub fn show() {
     let body = tk::vbox(24).margins(24, 24, 24, 24);
     tk::add(body, appearance);
     tk::add(body, picker);
+    tk::add(body, perf);
     tk::add(body, about);
     tk::add(content, tk::scrolled(tk::clamp(body, 600)).expand());
 

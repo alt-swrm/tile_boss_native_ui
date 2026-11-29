@@ -7,7 +7,6 @@ mod write;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use rayon::prelude::*;
@@ -40,6 +39,19 @@ pub struct ExportSettings {
     /// File name prefix. [`export_project`] appends the spread number
     /// (`s` → `10x15/s01_L-c1-r2.jpg`); single-spread exports use it as is.
     pub file_prefix: String,
+    /// Photos decoded at full size at once during export: more is faster,
+    /// each one needs about 3 bytes per pixel (150 MB for 50 MP).
+    #[serde(default = "default_photos_at_once")]
+    pub photos_at_once: u32,
+}
+
+/// Default for [`ExportSettings::photos_at_once`].
+pub const DEFAULT_PHOTOS_AT_ONCE: u32 = 2;
+/// Upper limit for [`ExportSettings::photos_at_once`].
+pub const MAX_PHOTOS_AT_ONCE: u32 = 16;
+
+fn default_photos_at_once() -> u32 {
+    DEFAULT_PHOTOS_AT_ONCE
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -98,13 +110,13 @@ struct SpreadJob<'a> {
 }
 
 /// A pocket ready to render.
-struct Job {
+struct Job<'a> {
     spread: u32,
-    prefix: String,
-    image_path: String,
+    prefix: &'a str,
+    image_path: &'a str,
     mapping: TileMapping,
     placement: Placement,
-    image: Arc<image::DynamicImage>,
+    image: &'a image::DynamicImage,
 }
 
 /// Export one spread; `settings.file_prefix` is used as is.
@@ -158,28 +170,30 @@ fn export_spreads(
         validate_groups(s.number, s.groups, &spread)?;
     }
 
-    // Decode each distinct photo once (in parallel, via the shared cache).
+    // Plan from the header sizes, so bad placements and warnings show up
+    // before anything is decoded or written.
     let mut paths: Vec<&str> = spreads
         .iter()
         .flat_map(|s| s.groups.iter().map(|g| g.image_path.as_str()))
         .collect();
     paths.sort_unstable();
     paths.dedup();
-    let images: HashMap<&str, Arc<image::DynamicImage>> = paths
+    let image_error = |p: &str, source| ExportError::Image {
+        path: p.to_string(),
+        source,
+    };
+    let sizes: HashMap<&str, (u32, u32)> = paths
         .par_iter()
         .map(|&p| {
-            imaging::load_cached(p)
-                .map(|img| (p, img))
-                .map_err(|source| ExportError::Image {
-                    path: p.to_string(),
-                    source,
-                })
+            imaging::dimensions(Path::new(p))
+                .map(|d| (p, d))
+                .map_err(|e| image_error(p, e))
         })
         .collect::<Result<_>>()?;
 
     let many = spreads.len() > 1;
     let mut warnings = spread.warnings.clone();
-    let mut jobs = Vec::new();
+    let mut total = 0;
     for s in &spreads {
         let where_ = |gi: usize| {
             if many {
@@ -189,25 +203,8 @@ fn export_spreads(
             }
         };
         for (gi, g) in s.groups.iter().enumerate() {
-            let img = images[g.image_path.as_str()].clone();
-            if matches!(g.placement, Some(p) if !p.is_valid()) {
-                return Err(ExportError::InvalidPlacement {
-                    spread: s.number,
-                    group: gi + 1,
-                });
-            }
-            let info = compose::inspect_group(
-                &spread,
-                &g.slot_ids,
-                g.mode,
-                g.placement,
-                img.width(),
-                img.height(),
-            )
-            .ok_or(ExportError::InvalidPlacement {
-                spread: s.number,
-                group: gi + 1,
-            })?;
+            let (w, h) = sizes[g.image_path.as_str()];
+            let info = inspect(&spread, s.number, gi, g, w, h)?;
             if info.effective_dpi < LOW_DPI {
                 warnings.push(format!(
                     "{} ({}) is only {:.0} DPI at this size; prints may look soft",
@@ -223,54 +220,96 @@ fn export_spreads(
                     info.uncovered.join(", ")
                 ));
             }
-            jobs.extend(info.mappings.into_iter().map(|mapping| Job {
-                spread: s.number,
-                prefix: s.prefix.clone(),
-                image_path: g.image_path.clone(),
-                mapping,
-                placement: info.placement,
-                image: img.clone(),
-            }));
+            total += info.mappings.len() as u32;
         }
     }
 
-    let total = jobs.len() as u32;
+    // A few photos at a time: decode at full size, cut all their tiles,
+    // drop them. Peak memory is `photos_at_once` photos, not all of them.
+    let at_once = settings.photos_at_once.clamp(1, MAX_PHOTOS_AT_ONCE) as usize;
     let done = AtomicU32::new(0);
     progress(0, total);
-    let mut files = jobs
-        .par_iter()
-        .map(|job| {
-            let tile = render_tile(
-                &job.image,
-                &job.placement,
-                job.mapping.print_image,
-                settings.dpi as f64,
-            )
-            .map_err(|source| ExportError::Image {
-                path: job.image_path.clone(),
-                source,
-            })?;
-            let path = tile_path_with(
-                settings,
-                &job.prefix,
-                &job.mapping.print_label,
-                &job.mapping.slot_id,
-            );
-            write::write_tile(&tile, &path, settings)?;
-            progress(done.fetch_add(1, Ordering::Relaxed) + 1, total);
-            Ok(ExportedFile {
-                spread: job.spread,
-                slot_id: job.mapping.slot_id.clone(),
-                path: path.to_string_lossy().into_owned(),
-                print_label: job.mapping.print_label.clone(),
-                width_px: tile.width(),
-                height_px: tile.height(),
-                effective_dpi: job.placement.effective_dpi(),
+    let mut files = Vec::new();
+    for chunk in paths.chunks(at_once) {
+        let images: Vec<(&str, image::DynamicImage)> = chunk
+            .par_iter()
+            .map(|&p| {
+                imaging::load(Path::new(p))
+                    .map(|img| (p, img))
+                    .map_err(|e| image_error(p, e))
             })
-        })
-        .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<_>>()?;
+        let mut jobs = Vec::new();
+        for (path, img) in &images {
+            for s in &spreads {
+                for (gi, g) in s.groups.iter().enumerate() {
+                    if g.image_path != *path {
+                        continue;
+                    }
+                    // The real size, in case the header said otherwise.
+                    let info = inspect(&spread, s.number, gi, g, img.width(), img.height())?;
+                    jobs.extend(info.mappings.into_iter().map(|mapping| Job {
+                        spread: s.number,
+                        prefix: &s.prefix,
+                        image_path: path,
+                        mapping,
+                        placement: info.placement,
+                        image: img,
+                    }));
+                }
+            }
+        }
+        let rendered = jobs
+            .par_iter()
+            .map(|job| {
+                let tile = render_tile(
+                    job.image,
+                    &job.placement,
+                    job.mapping.print_image,
+                    settings.dpi as f64,
+                )
+                .map_err(|e| image_error(job.image_path, e))?;
+                let path = tile_path_with(
+                    settings,
+                    job.prefix,
+                    &job.mapping.print_label,
+                    &job.mapping.slot_id,
+                );
+                write::write_tile(&tile, &path, settings)?;
+                progress(done.fetch_add(1, Ordering::Relaxed) + 1, total);
+                Ok(ExportedFile {
+                    spread: job.spread,
+                    slot_id: job.mapping.slot_id.clone(),
+                    path: path.to_string_lossy().into_owned(),
+                    print_label: job.mapping.print_label.clone(),
+                    width_px: tile.width(),
+                    height_px: tile.height(),
+                    effective_dpi: job.placement.effective_dpi(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        files.extend(rendered);
+    }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(ExportReport { files, warnings })
+}
+
+fn inspect(
+    spread: &layout::ResolvedSpread,
+    number: u32,
+    gi: usize,
+    g: &ImageGroup,
+    w: u32,
+    h: u32,
+) -> Result<compose::GroupInspection> {
+    let invalid = ExportError::InvalidPlacement {
+        spread: number,
+        group: gi + 1,
+    };
+    if matches!(g.placement, Some(p) if !p.is_valid()) {
+        return Err(invalid);
+    }
+    compose::inspect_group(spread, &g.slot_ids, g.mode, g.placement, w, h).ok_or(invalid)
 }
 
 /// Test prints for every pocket of `template`: grid, diagonals and circles

@@ -14,7 +14,12 @@ use crate::tk::{self, Align, W, input};
 /// Longest side of the on-screen preview decoded from a source photo.
 pub const PREVIEW_MAX_SIDE: u32 = 2048;
 
-/// A decoded source photo (full-res stays in the core's cache) and its previews.
+/// Photos decoding at the same time (each briefly needs its full size in
+/// memory unless it's a JPEG, which decodes at reduced scale).
+const MAX_PARALLEL_LOADS: usize = 3;
+
+/// A source photo's size and previews; full resolution is only decoded when
+/// exporting.
 pub struct Photo {
     pub path: String,
     pub name: String,
@@ -88,17 +93,44 @@ pub fn open_photo(path: &str, select: bool) {
     a.notify(&[Topic::Library]);
     let path = path.to_string();
     std::thread::spawn(move || {
-        let started = Instant::now();
-        let result = tile_core::imaging::load_cached(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|img| {
-                let decode_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
-                let preview = tile_core::imaging::preview(&img, PREVIEW_MAX_SIDE)
-                    .map_err(|e| e.to_string())?;
-                Ok((img.width(), img.height(), decode_ms, preview))
-            });
+        let result = {
+            let _slot = LoadSlot::take();
+            let started = Instant::now();
+            let p = std::path::Path::new(&path);
+            tile_core::imaging::dimensions(p)
+                .and_then(|(w, h)| {
+                    let preview = tile_core::browse::thumbnail(p, PREVIEW_MAX_SIDE)?;
+                    let ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                    Ok((w, h, ms, preview))
+                })
+                .map_err(|e| e.to_string())
+        };
         tk::sys::idle_once(move || loaded(path, result));
     });
+}
+
+/// One of [`MAX_PARALLEL_LOADS`] decoding slots, held while decoding.
+struct LoadSlot;
+
+static LOADS: (std::sync::Mutex<usize>, std::sync::Condvar) =
+    (std::sync::Mutex::new(0), std::sync::Condvar::new());
+
+impl LoadSlot {
+    fn take() -> LoadSlot {
+        let mut n = LOADS.0.lock().unwrap_or_else(|e| e.into_inner());
+        while *n >= MAX_PARALLEL_LOADS {
+            n = LOADS.1.wait(n).unwrap_or_else(|e| e.into_inner());
+        }
+        *n += 1;
+        LoadSlot
+    }
+}
+
+impl Drop for LoadSlot {
+    fn drop(&mut self) {
+        *LOADS.0.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        LOADS.1.notify_one();
+    }
 }
 
 type Decoded = Result<(u32, u32, u32, image::RgbaImage), String>;
@@ -134,6 +166,9 @@ fn loaded(path: String, result: Decoded) {
                 lib.failed.insert(path.clone());
                 lib.error = Some((path, e));
             }
+        }
+        if lib.loading == 0 {
+            tile_core::imaging::trim_heap();
         }
     }
     a.notify(&[Topic::Library]);
@@ -196,6 +231,15 @@ pub fn remove_photo(path: &str) {
     );
 }
 
+/// [`remove_photo`] without asking (for scripts).
+pub fn remove_photo_now(path: &str) {
+    let a = app();
+    if !a.st.borrow().hist.spreads_using(path).is_empty() {
+        a.edit(|h| h.remove_photo_everywhere(path));
+    }
+    close_photo(path);
+}
+
 /// Close `path` and free its memory. The selection moves to the neighbour.
 fn close_photo(path: &str) {
     let a = app();
@@ -215,6 +259,7 @@ fn close_photo(path: &str) {
         }
     }
     a.notify(&[Topic::Library]);
+    tile_core::imaging::trim_heap();
 }
 
 pub fn select_photo(path: &str) {

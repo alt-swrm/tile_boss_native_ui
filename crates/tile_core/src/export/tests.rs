@@ -134,6 +134,7 @@ fn settings(dir: &Path, format: OutputFormat, dpi: u32) -> ExportSettings {
         format,
         jpeg_quality: 90,
         file_prefix: "s01".into(),
+        photos_at_once: DEFAULT_PHOTOS_AT_ONCE,
     }
 }
 
@@ -348,6 +349,7 @@ fn tile_paths_are_sanitised() {
         format: OutputFormat::Jpeg,
         jpeg_quality: 90,
         file_prefix: "my album/1".into(),
+        photos_at_once: 1,
     };
     assert_eq!(
         tile_path(&s, "10x15", "L-c1-r2"),
@@ -361,6 +363,58 @@ fn tile_paths_are_sanitised() {
         tile_path(&s, "..", "a"),
         Path::new("/out/_/my_album_1_a.jpg")
     );
+}
+
+#[test]
+fn photos_at_once_does_not_change_the_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut photos = Vec::new();
+    for (i, gray) in [40u8, 120, 200].into_iter().enumerate() {
+        let p = dir.path().join(format!("p{i}.png"));
+        image::RgbImage::from_pixel(300, 200, image::Rgb([gray, gray, gray]))
+            .save(&p)
+            .unwrap();
+        photos.push(p.to_string_lossy().into_owned());
+    }
+    let t = reference();
+    let ids = all_ids(&t);
+    let groups: Vec<ImageGroup> = ids
+        .chunks(ids.len().div_ceil(3))
+        .zip(&photos)
+        .map(|(ids, p)| ImageGroup {
+            image_path: p.clone(),
+            slot_ids: ids.to_vec(),
+            placement: None,
+            mode: GapMode::Window,
+        })
+        .collect();
+    let comp = Composition {
+        groups,
+        template: t,
+    };
+    let run = |n: u32| {
+        let out = dir.path().join(format!("out{n}"));
+        let mut s = settings(&out, OutputFormat::Png, 50);
+        s.photos_at_once = n;
+        let last = std::sync::Mutex::new((0, 0));
+        let report = export_composition(&comp, &s, |d, t| *last.lock().unwrap() = (d, t)).unwrap();
+        let total = report.files.len() as u32;
+        assert_eq!(*last.lock().unwrap(), (total, total));
+        report
+            .files
+            .iter()
+            .map(|f| {
+                let rel = Path::new(&f.path).strip_prefix(&out).unwrap().to_owned();
+                (rel, std::fs::read(&f.path).unwrap())
+            })
+            .collect::<Vec<_>>()
+    };
+    let one = run(1);
+    assert_eq!(one.len(), ids.len());
+    assert_eq!(one, run(2));
+    assert_eq!(one, run(MAX_PHOTOS_AT_ONCE));
+    // 0 means 1, not "nothing".
+    assert_eq!(one, run(0));
 }
 
 #[test]

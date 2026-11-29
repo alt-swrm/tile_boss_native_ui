@@ -269,6 +269,7 @@ pub const APP_ID: &str = "dev.tileboss.TileBoss";
 
 /// Load the toolkit and run the application; returns the exit code.
 pub fn run() -> i32 {
+    tile_core::imaging::tune_heap();
     tk::shell::run(APP_ID, "Tile Boss", activate)
 }
 

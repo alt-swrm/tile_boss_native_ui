@@ -24,6 +24,8 @@
 //! | `drag:ID,DX,DY[,MODS]` | drag from pocket ID by (DX, DY) pixels |
 //! | `scroll:ID,N[,MODS]` | N wheel notches over pocket ID (positive = down) |
 //! | `placement:ID` | print the placement of the photo on pocket ID (Spreads) or the pocket's rect (Album) |
+//! | `remove:PATH[,PATH…]\|all` | remove photos from the library (spreads using them are emptied, no prompt) |
+//! | `mem:LABEL` | print the resident memory (Linux) |
 //! | `shot:PATH` | screenshot the active window to PATH (PNG) |
 //! | `save:PATH` | save the project |
 //! | `quit` | quit |
@@ -121,6 +123,32 @@ fn next() {
             } else {
                 eprintln!("placement {arg}: {:?}", crate::spreads::placement_of(arg));
             }
+        }
+        "remove" => {
+            let paths: Vec<String> = if arg == "all" {
+                a.st.borrow()
+                    .lib
+                    .photos
+                    .iter()
+                    .map(|p| p.path.clone())
+                    .collect()
+            } else {
+                arg.split(',').map(str::to_string).collect()
+            };
+            for p in paths {
+                crate::photos::remove_photo_now(&p);
+            }
+        }
+        "mem" => {
+            let rss = std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|s| {
+                    s.lines()
+                        .find(|l| l.starts_with("VmRSS:"))
+                        .map(|l| l[6..].trim().to_string())
+                })
+                .unwrap_or_else(|| "?".into());
+            eprintln!("mem {arg}: {rss}");
         }
         "shot" => screenshot(arg),
         "save" => {

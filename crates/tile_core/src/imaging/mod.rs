@@ -1,10 +1,8 @@
 //! Decoding, orientation and high-quality downscaling.
 
-mod cache;
 pub mod heif;
 mod sniff;
 
-pub use cache::load_cached;
 pub use sniff::{FileKind, sniff, sniff_bytes};
 
 use std::path::Path;
@@ -55,6 +53,66 @@ pub fn load(path: &Path) -> Result<DynamicImage> {
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(image)
+}
+
+/// Size as displayed (EXIF orientation applied), read from the header
+/// without decoding the pixels.
+pub fn dimensions(path: &Path) -> Result<(u32, u32)> {
+    if ensure_photo(path)? == FileKind::Heif {
+        return heif::dimensions(path);
+    }
+    let mut decoder = ImageReader::open(path)?
+        .with_guessed_format()?
+        .into_decoder()?;
+    let (w, h) = decoder.dimensions();
+    let swap = matches!(
+        decoder
+            .orientation()
+            .unwrap_or(image::metadata::Orientation::NoTransforms),
+        image::metadata::Orientation::Rotate90
+            | image::metadata::Orientation::Rotate270
+            | image::metadata::Orientation::Rotate90FlipH
+            | image::metadata::Orientation::Rotate270FlipH
+    );
+    Ok(if swap { (h, w) } else { (w, h) })
+}
+
+/// Make big buffers (decoded photos, previews) always come from their own
+/// mappings, so freeing them gives the memory straight back to the system.
+///
+/// glibc otherwise raises its mmap threshold after each big free (up to
+/// 32 MB), so later previews land in the heap, fragment it and are never
+/// returned: RSS kept growing with every photo opened and closed. Call once
+/// at startup, before other threads exist. No-op elsewhere.
+pub fn tune_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
+        unsafe extern "C" {
+            fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: plain allocator tuning; a fixed threshold also turns off
+        // glibc's dynamic adjustment.
+        unsafe {
+            mallopt(M_MMAP_THRESHOLD, 1 << 20);
+        }
+    }
+}
+
+/// Hand memory freed after big decodes back to the system. glibc otherwise
+/// keeps it in per-thread arenas, so the process stays hundreds of MB larger
+/// after opening or exporting photos. No-op elsewhere.
+pub fn trim_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: malloc_trim only releases free memory; always safe to call.
+        unsafe {
+            malloc_trim(0);
+        }
+    }
 }
 
 /// Size that fits within `max_side` on the longest edge, keeping aspect ratio.

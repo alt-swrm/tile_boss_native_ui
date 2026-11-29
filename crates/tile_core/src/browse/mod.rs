@@ -147,28 +147,7 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 /// Size as displayed (EXIF orientation applied) plus file size.
 pub fn image_info(path: &Path) -> Result<PhotoInfo> {
     let size_bytes = fs::metadata(path)?.len();
-    if imaging::ensure_photo(path)? == imaging::FileKind::Heif {
-        let (width, height) = imaging::heif::dimensions(path)?;
-        return Ok(PhotoInfo {
-            width,
-            height,
-            size_bytes,
-        });
-    }
-    let mut decoder = ImageReader::open(path)?
-        .with_guessed_format()?
-        .into_decoder()?;
-    let (w, h) = decoder.dimensions();
-    let swap = matches!(
-        decoder
-            .orientation()
-            .unwrap_or(image::metadata::Orientation::NoTransforms),
-        image::metadata::Orientation::Rotate90
-            | image::metadata::Orientation::Rotate270
-            | image::metadata::Orientation::Rotate90FlipH
-            | image::metadata::Orientation::Rotate270FlipH
-    );
-    let (width, height) = if swap { (h, w) } else { (w, h) };
+    let (width, height) = imaging::dimensions(path)?;
     Ok(PhotoInfo {
         width,
         height,

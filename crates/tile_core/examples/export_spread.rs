@@ -40,6 +40,7 @@ fn main() {
         format: OutputFormat::Jpeg,
         jpeg_quality: 95,
         file_prefix: prefix.into(),
+        photos_at_once: tile_core::export::DEFAULT_PHOTOS_AT_ONCE,
     };
 
     let t = Instant::now();

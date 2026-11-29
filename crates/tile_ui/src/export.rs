@@ -353,6 +353,7 @@ fn run(
         };
         let report = job(&progress);
         let assembled = report.as_ref().ok().map(|r| assemble(&template, r));
+        tile_core::imaging::trim_heap();
         let report = report.map_err(|e| e.to_string());
         tk::sys::idle_once(move || finished(template, out_dir, report, assembled));
     });

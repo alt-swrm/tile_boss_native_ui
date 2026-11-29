@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
-use tile_core::export::{ExportSettings, OutputFormat};
+use tile_core::export::{DEFAULT_PHOTOS_AT_ONCE, ExportSettings, MAX_PHOTOS_AT_ONCE, OutputFormat};
 use tile_core::layout::AlbumTemplate;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +108,7 @@ pub fn default_export_settings() -> ExportSettings {
         format: OutputFormat::Jpeg,
         jpeg_quality: 95,
         file_prefix: "s".into(),
+        photos_at_once: DEFAULT_PHOTOS_AT_ONCE,
     }
 }
 
@@ -198,6 +199,9 @@ impl Settings {
                     if let Some(p) = v.get("filePrefix").and_then(Value::as_str) {
                         e.file_prefix = p.to_string();
                     }
+                    if let Some(n) = v.get("photosAtOnce").and_then(Value::as_u64) {
+                        e.photos_at_once = n.clamp(1, MAX_PHOTOS_AT_ONCE as u64) as u32;
+                    }
                 }
                 "lastDirs" => {
                     if let Some(m) = v.as_object() {
@@ -241,6 +245,7 @@ impl Settings {
                 "format": match self.export.format { OutputFormat::Jpeg => "jpeg", OutputFormat::Png => "png" },
                 "jpegQuality": self.export.jpeg_quality,
                 "filePrefix": self.export.file_prefix,
+                "photosAtOnce": self.export.photos_at_once,
             }),
         );
         m.insert("lastDirs".into(), json!(self.last_dirs));
@@ -334,11 +339,14 @@ mod tests {
         assert_eq!(s.picker.thumb_size, ThumbSize::Large);
         assert_eq!(s.export.dpi, 400);
         assert_eq!(s.export.format, OutputFormat::Png);
+        assert_eq!(s.export.photos_at_once, DEFAULT_PHOTOS_AT_ONCE);
+        s.export.photos_at_once = 6;
         assert_eq!(s.last_dir(DialogKind::Photos).as_deref(), Some("/"));
         s.theme = ThemeMode::Light;
         s.save();
         let again = Settings::load_from(dir.path());
         assert_eq!(again.theme, ThemeMode::Light);
+        assert_eq!(again.export.photos_at_once, 6);
         let raw: Value = serde_json::from_str(
             &std::fs::read_to_string(dir.path().join("settings.json")).unwrap(),
         )

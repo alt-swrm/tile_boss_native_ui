@@ -1,5 +1,9 @@
 //! Export settings, export of all spreads / calibration prints, and the
 //! assembled result (also saved as `assembly/*.png` maps).
+//!
+//! Assembled spreads are big (≈ 12 MB each), so none are kept: the maps are
+//! built and saved one spread at a time, and the result viewer assembles only
+//! the spread it shows, freed when it closes.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -17,16 +21,21 @@ use crate::tk::{self, Align, Segmented, W, input};
 /// Resolution of assembled previews and saved maps.
 pub const ASSEMBLY_PX_PER_MM: f64 = 4.0;
 
-/// One spread put back together from its exported files.
-pub struct Assembled {
+/// One exported spread: enough to assemble it again from its files.
+pub struct SpreadResult {
     /// 1-based spread number, 0 for a calibration set.
     pub spread_no: u32,
-    pub image: Surface,
     pub files: Vec<ExportedFile>,
     pub layout: ResolvedSpread,
 }
 
-impl Assembled {
+/// The last export's spreads.
+struct Results {
+    template: AlbumTemplate,
+    list: Vec<SpreadResult>,
+}
+
+impl SpreadResult {
     fn title(&self) -> String {
         if self.spread_no == 0 {
             "Calibration".into()
@@ -48,7 +57,9 @@ struct ExportState {
 
 thread_local! {
     static STATE: RefCell<ExportState> = RefCell::new(ExportState::default());
-    static ASSEMBLED: RefCell<Rc<Vec<Assembled>>> = RefCell::new(Rc::new(Vec::new()));
+    static RESULTS: RefCell<Option<Rc<Results>>> = const { RefCell::new(None) };
+    /// Main-thread callbacks of [`assemble_then`], by id.
+    static PENDING: RefCell<(u64, BTreeMap<u64, AssembleDone>)> = const { RefCell::new((0, BTreeMap::new())) };
     static RUNNING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -351,125 +362,157 @@ fn run(
                 });
             }
         };
-        let report = job(&progress);
-        let assembled = report.as_ref().ok().map(|r| assemble(&template, r));
+        let report = job(&progress).map_err(|e| e.to_string());
         tile_core::imaging::trim_heap();
-        let report = report.map_err(|e| e.to_string());
-        tk::sys::idle_once(move || finished(template, out_dir, report, assembled));
+        tk::sys::idle_once(move || finished(template, out_dir, report));
     });
 }
 
-/// Assembled spreads as raw pixels (built off the main thread).
-type RawAssembly = Vec<(u32, image::RgbaImage, Vec<ExportedFile>)>;
+/// The spread on screen in the result viewer: its index and image.
+type Shown = (usize, Result<Surface, String>);
 
-fn assemble(template: &AlbumTemplate, report: &ExportReport) -> Result<RawAssembly, String> {
+type AssembleDone = Box<dyn FnOnce(Result<image::RgbaImage, String>)>;
+
+/// Assemble one spread from its files off the main thread, then call `done`
+/// on the main thread.
+fn assemble_then(
+    template: &AlbumTemplate,
+    files: &[ExportedFile],
+    done: impl FnOnce(Result<image::RgbaImage, String>) + 'static,
+) {
+    let id = PENDING.with(|p| {
+        let mut p = p.borrow_mut();
+        p.0 += 1;
+        let id = p.0;
+        p.1.insert(id, Box::new(done));
+        id
+    });
+    let template = template.clone();
+    let tiles: Vec<AssemblyTile> = files
+        .iter()
+        .map(|f| AssemblyTile {
+            slot_id: f.slot_id.clone(),
+            path: f.path.clone(),
+        })
+        .collect();
+    std::thread::spawn(move || {
+        let img = tile_core::export::assemble_spread(&template, &tiles, ASSEMBLY_PX_PER_MM)
+            .map_err(|e| e.to_string());
+        tk::sys::idle_once(move || {
+            if let Some(done) = PENDING.with(|p| p.borrow_mut().1.remove(&id)) {
+                done(img);
+            }
+            tile_core::imaging::trim_heap();
+        });
+    });
+}
+
+fn surface_of(img: &image::RgbaImage) -> Surface {
+    Surface::from_rgba(img.width(), img.height(), img.as_raw())
+}
+
+fn finished(template: AlbumTemplate, out_dir: String, report: Result<ExportReport, String>) {
+    let fail = |e: String| {
+        RUNNING.with(|r| r.set(false));
+        update(|s| {
+            s.busy = false;
+            s.status = None;
+            s.progress = None;
+            s.error = Some(e);
+        });
+    };
+    let report = match report {
+        Ok(r) => r,
+        Err(e) => return fail(e),
+    };
+    let layout = match tile_core::layout::resolve(&template) {
+        Ok(l) => l,
+        Err(e) => return fail(e.to_string()),
+    };
     let mut by_spread: BTreeMap<u32, Vec<ExportedFile>> = BTreeMap::new();
     for f in &report.files {
         by_spread.entry(f.spread).or_default().push(f.clone());
     }
-    let mut out = Vec::new();
-    for (no, files) in by_spread {
-        let tiles: Vec<AssemblyTile> = files
-            .iter()
-            .map(|f| AssemblyTile {
-                slot_id: f.slot_id.clone(),
-                path: f.path.clone(),
-            })
-            .collect();
-        let img = tile_core::export::assemble_spread(template, &tiles, ASSEMBLY_PX_PER_MM)
-            .map_err(|e| e.to_string())?;
-        out.push((no, img, files));
-    }
-    Ok(out)
-}
-
-fn finished(
-    template: AlbumTemplate,
-    out_dir: String,
-    report: Result<ExportReport, String>,
-    assembled: Option<Result<RawAssembly, String>>,
-) {
-    RUNNING.with(|r| r.set(false));
-    let report = match report {
-        Ok(r) => r,
-        Err(e) => {
-            update(|s| {
-                s.busy = false;
-                s.status = None;
-                s.error = Some(e);
-            });
-            return;
-        }
-    };
-    let layout = match tile_core::layout::resolve(&template) {
-        Ok(l) => l,
-        Err(e) => {
-            update(|s| {
-                s.busy = false;
-                s.error = Some(e.to_string());
-            });
-            return;
-        }
-    };
-    let mut list = Vec::new();
-    let mut error = None;
-    match assembled {
-        Some(Ok(raw)) => {
-            for (no, img, files) in raw {
-                list.push(Assembled {
-                    spread_no: no,
-                    image: Surface::from_rgba(img.width(), img.height(), img.as_raw()),
-                    files,
-                    layout: layout.clone(),
-                });
-            }
-            if let Err(e) = save_maps(&list, &out_dir) {
-                error = Some(format!("Cannot save the spread maps: {e}"));
-            }
-        }
-        Some(Err(e)) => error = Some(e),
-        None => {}
-    }
-    ASSEMBLED.with(|a| *a.borrow_mut() = Rc::new(list));
+    let list = by_spread
+        .into_iter()
+        .map(|(spread_no, files)| SpreadResult {
+            spread_no,
+            files,
+            layout: layout.clone(),
+        })
+        .collect();
+    let results = Rc::new(Results { template, list });
+    RESULTS.with(|r| *r.borrow_mut() = Some(results.clone()));
     update(|s| {
-        s.busy = false;
-        s.status = None;
-        s.progress = None;
-        s.report = Some(report);
-        s.error = error;
+        s.status = Some("Saving spread maps…".into());
+        s.progress = Some(0.0);
     });
-    if std::env::var_os("TB_SCRIPT").is_none() {
-        show_result();
-    }
+    save_maps(results, out_dir, 0, report, None);
 }
 
-/// Write `<out_dir>/assembly/<name>.png` per spread: the assembled spread
-/// with the file name printed on each pocket.
-fn save_maps(list: &[Assembled], out_dir: &str) -> std::io::Result<()> {
-    let dir = std::path::Path::new(out_dir).join("assembly");
-    std::fs::create_dir_all(&dir)?;
-    for a in list {
-        let (w, h) = (a.image.width(), a.image.height());
-        let s = Surface::render(w, h, |cr| {
-            cr.surface(&a.image, 0.0, 0.0, false);
-            cr.paint();
-            paint_labels(cr, a, 1.0);
+/// Write `<out_dir>/assembly/<name>.png` for spread `i` (the assembled
+/// spread with the file name printed on each pocket), then the next one;
+/// only one assembled spread is in memory at a time. Ends the export.
+fn save_maps(
+    results: Rc<Results>,
+    out_dir: String,
+    i: usize,
+    report: ExportReport,
+    error: Option<String>,
+) {
+    let Some(a) = results.list.get(i) else {
+        RUNNING.with(|r| r.set(false));
+        update(|s| {
+            s.busy = false;
+            s.status = None;
+            s.progress = None;
+            s.report = Some(report);
+            s.error = error;
         });
-        let name = if a.spread_no == 0 {
-            "calibration".to_string()
-        } else {
-            format!("s{:02}", a.spread_no)
-        };
-        if !s.write_png(&dir.join(format!("{name}.png")).to_string_lossy()) {
-            return Err(std::io::Error::other(format!("cannot write {name}.png")));
+        if std::env::var_os("TB_SCRIPT").is_none() {
+            show_result();
         }
-    }
-    Ok(())
+        return;
+    };
+    let r2 = results.clone();
+    assemble_then(&results.template, &a.files, move |img| {
+        let a = &r2.list[i];
+        let saved = img.and_then(|img| {
+            let image = surface_of(&img);
+            drop(img);
+            let (w, h) = (image.width(), image.height());
+            let s = Surface::render(w, h, |cr| {
+                cr.surface(&image, 0.0, 0.0, false);
+                cr.paint();
+                paint_labels(cr, a, 1.0);
+            });
+            let name = if a.spread_no == 0 {
+                "calibration".to_string()
+            } else {
+                format!("s{:02}", a.spread_no)
+            };
+            let dir = std::path::Path::new(&out_dir).join("assembly");
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            if s.write_png(&dir.join(format!("{name}.png")).to_string_lossy()) {
+                Ok(())
+            } else {
+                Err(format!("cannot write {name}.png"))
+            }
+        });
+        let error = error.or_else(|| {
+            saved
+                .err()
+                .map(|e| format!("Cannot save the spread maps: {e}"))
+        });
+        let n = r2.list.len();
+        update(|s| s.progress = Some((i + 1) as f64 / n as f64));
+        save_maps(r2, out_dir, i + 1, report, error);
+    });
 }
 
 /// Draw each file's name on its pocket; `scale` maps assembled-image
 /// pixels to canvas pixels.
-fn paint_labels(cr: &Cr, a: &Assembled, scale: f64) {
+fn paint_labels(cr: &Cr, a: &SpreadResult, scale: f64) {
     let m = tile_core::export::ASSEMBLY_MARGIN_MM;
     let k = ASSEMBLY_PX_PER_MM * scale;
     let font_px = (3.5 * k).clamp(9.0, 28.0);
@@ -508,8 +551,10 @@ fn open_folder() {
 
 /// Assembled spreads, zoomable (scroll) and pannable (drag), labels toggleable.
 pub fn show_result() {
-    let list = ASSEMBLED.with(|a| a.borrow().clone());
-    if list.is_empty() {
+    let Some(results) = RESULTS.with(|r| r.borrow().clone()) else {
+        return;
+    };
+    if results.list.is_empty() {
         return;
     }
     let (win, header, content) = tk::modal_window(app().window.get(), "Result", 1200, 800);
@@ -518,11 +563,35 @@ pub fn show_result() {
     let zoom = Rc::new(Cell::new(1.0f64));
     let pan = Rc::new(Cell::new((0.0f64, 0.0f64)));
 
-    let (l2, i2, z2, p2) = (list.clone(), index.clone(), zoom.clone(), pan.clone());
+    // The spread on screen (index, image), assembled on demand. Only the
+    // drawing closure holds it, so it's freed with the window.
+    let shown: Rc<RefCell<Option<Shown>>> = Rc::new(RefCell::new(None));
+
+    let (r2, i2, z2, p2, s2) = (
+        results.clone(),
+        index.clone(),
+        zoom.clone(),
+        pan.clone(),
+        shown.clone(),
+    );
     let lb = labels.clone();
     let area = drawing(move |cr, w, h| {
-        let a = &l2[i2.get()];
-        let (iw, ih) = (a.image.width() as f64, a.image.height() as f64);
+        let a = &r2.list[i2.get()];
+        let shown = s2.borrow();
+        let image = match &*shown {
+            Some((i, Ok(img))) if *i == i2.get() => img,
+            Some((i, Err(e))) if *i == i2.get() => {
+                cr.color(Rgba::hex(0xc01c28));
+                cr.text(24.0, 24.0, e, "Sans 13px");
+                return;
+            }
+            _ => {
+                cr.color(Rgba(0.5, 0.5, 0.5, 1.0));
+                cr.text(24.0, 24.0, "Assembling…", "Sans 13px");
+                return;
+            }
+        };
+        let (iw, ih) = (image.width() as f64, image.height() as f64);
         let fit = ((w - 24.0) / iw).min((h - 24.0) / ih).max(0.01);
         let k = fit * z2.get();
         let (px, py) = p2.get();
@@ -530,7 +599,7 @@ pub fn show_result() {
         cr.save();
         cr.translate(x, y);
         cr.scale(k, k);
-        cr.surface(&a.image, 0.0, 0.0, k < 0.5);
+        cr.surface(image, 0.0, 0.0, k < 0.5);
         cr.paint();
         cr.restore();
         if lb.get() {
@@ -541,16 +610,36 @@ pub fn show_result() {
         }
     })
     .expand();
-    let titles: Vec<String> = list.iter().map(|a| a.title()).collect();
+    let weak = Rc::downgrade(&shown);
+    drop(shown);
+    let load = {
+        let results = results.clone();
+        move |i: usize| {
+            if let Some(s) = weak.upgrade() {
+                *s.borrow_mut() = None; // free the previous spread first
+            }
+            let weak = weak.clone();
+            assemble_then(&results.template, &results.list[i].files, move |img| {
+                // The window may be gone by now.
+                if let Some(s) = weak.upgrade() {
+                    *s.borrow_mut() = Some((i, img.map(|img| surface_of(&img))));
+                    area.redraw();
+                }
+            });
+        }
+    };
+    load(0);
+    let titles: Vec<String> = results.list.iter().map(|a| a.title()).collect();
     let refs: Vec<&str> = titles.iter().map(|s| s.as_str()).collect();
     let (i3, z3, p3) = (index.clone(), zoom.clone(), pan.clone());
     let pick = tk::dropdown(&refs, 0, move |i| {
         i3.set(i);
         z3.set(1.0);
         p3.set((0.0, 0.0));
+        load(i);
         area.redraw();
     });
-    if list.len() > 1 {
+    if results.list.len() > 1 {
         tk::header_start(header, pick);
     }
     let lb = labels.clone();

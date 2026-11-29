@@ -15,6 +15,7 @@
 //! | `spread:N` | show spread N (1-based) |
 //! | `addspread` | add a spread |
 //! | `export:DIR` | export the project to DIR |
+//! | `result` | open the result viewer of the last export |
 //! | `calibration:DIR` | export calibration prints |
 //! | `browser:DIR` | open the built-in photo browser at DIR |
 //! | `prefs` | open preferences |
@@ -108,6 +109,7 @@ fn next() {
         "addspread" => a.edit(|h| h.add_spread(None)),
         "export" => crate::export::export_project_to(arg),
         "calibration" => crate::export::export_calibration_to(arg),
+        "result" => crate::export::show_result(),
         "browser" => crate::browser::show(Some(arg.to_string()), true, |p| {
             for (i, x) in p.iter().enumerate() {
                 crate::photos::open_photo(x, i == 0);

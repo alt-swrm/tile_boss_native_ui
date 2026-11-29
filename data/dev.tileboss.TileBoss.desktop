@@ -2,7 +2,8 @@
 Type=Application
 Name=Tile Boss
 Comment=Cut photos into prints for slip-in album pockets
-Exec=tile-boss
+Exec=tile-boss %F
+MimeType=application/x-tileboss-album;application/x-tileboss-layout;
 Icon=dev.tileboss.TileBoss
 Categories=Graphics;Photography;
 Terminal=false

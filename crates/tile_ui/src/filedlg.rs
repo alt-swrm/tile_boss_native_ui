@@ -12,9 +12,16 @@ pub const IMAGES: Filter = Filter {
     ],
 };
 
-pub const JSON: Filter = Filter {
-    name: "JSON",
-    patterns: &["*.json", "*.JSON"],
+/// Albums (projects); `.json` from older versions and the Flutter app.
+pub const ALBUMS: Filter = Filter {
+    name: "Tile Boss albums",
+    patterns: &["*.tbalbum", "*.TBALBUM", "*.json", "*.JSON"],
+};
+
+/// Album layouts (templates); `.json` from older versions and the Flutter app.
+pub const LAYOUTS: Filter = Filter {
+    name: "Album layouts",
+    patterns: &["*.tblayout", "*.TBLAYOUT", "*.json", "*.JSON"],
 };
 
 fn last_dir(kind: DialogKind) -> Option<String> {

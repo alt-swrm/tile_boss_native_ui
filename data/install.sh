@@ -16,6 +16,8 @@ bin=$prefix/bin/tile-boss
 app=$prefix/share/applications/dev.tileboss.TileBoss.desktop
 icons=$prefix/share/icons/hicolor
 icon=$icons/scalable/apps/dev.tileboss.TileBoss.svg
+mime=$prefix/share/mime
+types=$mime/packages/dev.tileboss.TileBoss.xml
 
 # Icon themes only rescan when the theme folder itself changes (adding a
 # file to scalable/apps doesn't touch it), so the shell would show no
@@ -24,6 +26,9 @@ icon=$icons/scalable/apps/dev.tileboss.TileBoss.svg
 refresh() {
   command -v update-desktop-database >/dev/null &&
     update-desktop-database -q "$prefix/share/applications" || true
+  # .tbalbum / .tblayout file types (Files shows them, opens them here).
+  command -v update-mime-database >/dev/null && [ -d "$mime/packages" ] &&
+    update-mime-database "$mime" || true
   [ -d "$icons" ] || return 0
   touch "$icons"
   if [ -f "$icons/icon-theme.cache" ]; then
@@ -34,7 +39,7 @@ refresh() {
 }
 
 if [ "${1:-}" = --uninstall ]; then
-  rm -f "$bin" "$app" "$icon"
+  rm -f "$bin" "$app" "$icon" "$types"
   refresh
   echo "Removed Tile Boss from $prefix"
   exit 0
@@ -42,6 +47,7 @@ fi
 install -Dm755 tile-boss "$bin"
 install -Dm644 dev.tileboss.TileBoss.desktop "$app"
 install -Dm644 dev.tileboss.TileBoss.svg "$icon"
-sed -i "s|^Exec=.*|Exec=$bin|" "$app"
+install -Dm644 dev.tileboss.TileBoss.xml "$types"
+sed -i "s|^Exec=tile-boss|Exec=$bin|" "$app"
 refresh
 echo "Installed Tile Boss to $bin"

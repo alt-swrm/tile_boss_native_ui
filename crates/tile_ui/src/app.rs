@@ -344,7 +344,37 @@ fn activate() {
         }
     }
     tk::present(shell.window);
+    open_startup_files();
     crate::testing::startup();
+}
+
+thread_local! {
+    /// Files from the command line, already opened at startup.
+    static ARG_FILES: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Open albums / layouts named on the command line, then take the ones
+/// the system hands over later (Finder on macOS). AppKit may also pass
+/// command-line files that way: those are skipped, they're already open.
+fn open_startup_files() {
+    let args = crate::model::doc::from_args(std::env::args().skip(1));
+    let canon = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
+    ARG_FILES.with(|a| *a.borrow_mut() = args.iter().map(|p| canon(p)).collect());
+    crate::actions::open_files(args);
+    tk::shell::on_open_files(move |paths| {
+        let fresh = paths
+            .into_iter()
+            .filter(|p| {
+                let c = canon(p);
+                ARG_FILES.with(|a| {
+                    let mut a = a.borrow_mut();
+                    let seen = a.iter().position(|x| *x == c);
+                    seen.map(|i| a.remove(i)).is_none()
+                })
+            })
+            .collect();
+        crate::actions::open_files(fresh);
+    });
 }
 
 /// "Tile Boss — project.json •" in the window title.

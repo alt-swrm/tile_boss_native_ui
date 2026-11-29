@@ -13,7 +13,7 @@ use objc2_app_kit::{
     NSToolbarDelegate, NSToolbarItem, NSView, NSWindow, NSWindowDelegate,
 };
 use objc2_foundation::{
-    NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
 };
 
 use super::super::W;
@@ -229,6 +229,14 @@ define_class!(
             if let Some(f) = self.ivars().get() {
                 f();
             }
+        }
+
+        /// Documents opened from Finder (double-click, Open With, drop on
+        /// the Dock icon); may come before `applicationDidFinishLaunching:`.
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
+            let paths = urls.iter().filter_map(|u| u.path()).map(|p| p.to_string());
+            shell::files_opened(paths.collect());
         }
 
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]

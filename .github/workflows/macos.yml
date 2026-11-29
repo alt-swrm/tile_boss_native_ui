@@ -79,6 +79,21 @@ jobs:
           TB_DATA_DIR=$d TB_SCRIPT="wait:500;about;wait:500;shot:$PWD/dist/mac/launch.png;quit" \
             perl -e 'alarm shift; exec { $ARGV[0] } @ARGV' 120 "dist/mac/Tile Boss.app/Contents/MacOS/tile-boss"
           test -s dist/mac/launch.png
+      - name: Open documents (command line, then Finder's route via open)
+        run: |
+          d=$(mktemp -d)
+          exe="dist/mac/Tile Boss.app/Contents/MacOS/tile-boss"
+          run() { perl -e 'alarm shift; exec { $ARGV[0] } @ARGV' 120 "$@"; }
+          TB_DATA_DIR=$d TB_SCRIPT="save:$d/a.tbalbum;quit" run "$exe"
+          test -s "$d/a.tbalbum"
+          TB_DATA_DIR=$d TB_SCRIPT="wait:500;project-path:$d/argv.txt;quit" run "$exe" "$d/a.tbalbum"
+          grep -q 'a.tbalbum$' "$d/argv.txt"
+          # LaunchServices hands the file over with application:openURLs:.
+          perl -e 'alarm shift; exec @ARGV' 120 open -W -n \
+            --env TB_DATA_DIR=$d --env "TB_SCRIPT=wait:2000;project-path:$d/finder.txt;shot:$PWD/dist/mac/open.png;quit" \
+            -a "$PWD/dist/mac/Tile Boss.app" "$d/a.tbalbum"
+          cat "$d/finder.txt"; echo
+          grep -q 'a.tbalbum$' "$d/finder.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: TileBoss-mac
@@ -86,3 +101,4 @@ jobs:
             dist/mac/TileBoss-mac.zip
             dist/mac/TileBoss-*-mac.dmg
             dist/mac/launch.png
+            dist/mac/open.png

@@ -48,6 +48,11 @@ pub fn run(app_id: &str, name: &str, activate: impl Fn() + 'static) -> i32 {
     }
 }
 
+/// Documents the system asks the app to open. On Linux they arrive on the
+/// command line (`Exec=tile-boss %F`, one process per launch), which the
+/// app reads itself, so nothing comes through here.
+pub fn on_open_files(_f: impl Fn(Vec<String>) + 'static) {}
+
 pub fn quit() {
     unsafe { gio::g_application_quit(application()) }
 }

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::app::{Tab, Topic, app};
 use crate::filedlg;
+use crate::model::doc::{self, DocKind};
 use crate::model::settings::DialogKind;
 use crate::tk::{self, W, input};
 
@@ -80,7 +81,7 @@ pub fn open_project() {
     filedlg::open(
         DialogKind::Project,
         "Open Project",
-        Some(&filedlg::JSON),
+        Some(&filedlg::ALBUMS),
         false,
         |paths| {
             if let Some(p) = paths.first() {
@@ -88,6 +89,31 @@ pub fn open_project() {
             }
         },
     );
+}
+
+/// Open files handed over by the system (command line, Finder, Files):
+/// albums load as the project, layouts become the album template; a
+/// `.json` is tried as an album, then as a layout.
+pub fn open_files(paths: Vec<String>) {
+    for p in paths {
+        match doc::kind_of(&p) {
+            Some(DocKind::Album) => load_project_file(&p),
+            Some(DocKind::Layout) => crate::template::open_layout_file(&p),
+            Some(DocKind::Json) => {
+                let is_album = std::fs::read_to_string(&p)
+                    .ok()
+                    .is_some_and(|s| tile_core::compose::Project::from_json(&s).is_ok());
+                if is_album {
+                    load_project_file(&p)
+                } else {
+                    crate::template::open_layout_file(&p)
+                }
+            }
+            None => {
+                crate::errors::show("Cannot open file", &format!("{p}: not an album or layout"))
+            }
+        }
+    }
 }
 
 /// Load a project JSON and open its photos.
@@ -126,17 +152,13 @@ pub fn save_project(ask: bool) {
     match current {
         Some(p) if !ask => write_project(&p),
         _ => {
-            let name = current
-                .as_deref()
-                .and_then(|p| std::path::Path::new(p).file_name())
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "album.tileboss.json".into());
+            let name = doc::suggest_name(current.as_deref(), "album", doc::ALBUM_EXT);
             filedlg::save(
                 DialogKind::Project,
                 "Save Project",
-                Some(&filedlg::JSON),
+                Some(&filedlg::ALBUMS),
                 &name,
-                |p| write_project(&p),
+                |p| write_project(&doc::ensure_ext(&p, doc::ALBUM_EXT)),
             );
         }
     }

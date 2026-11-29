@@ -73,6 +73,39 @@ pub fn run(_app_id: &str, _name: &str, activate: impl Fn() + 'static) -> i32 {
     0
 }
 
+type OpenFiles = Box<dyn Fn(Vec<String>)>;
+
+thread_local! {
+    /// Where opened documents go, and those that came before it was set.
+    static OPEN: RefCell<(Option<Rc<OpenFiles>>, Vec<String>)> = const { RefCell::new((None, Vec::new())) };
+}
+
+/// Documents the system asks the app to open (Finder, Dock, Open With).
+/// Ones that arrived during launch are delivered right away.
+pub fn on_open_files(f: impl Fn(Vec<String>) + 'static) {
+    let pending = OPEN.with(|o| {
+        let mut o = o.borrow_mut();
+        o.0 = Some(Rc::new(Box::new(f)));
+        std::mem::take(&mut o.1)
+    });
+    if !pending.is_empty() {
+        files_opened(pending);
+    }
+}
+
+pub(super) fn files_opened(paths: Vec<String>) {
+    let f = OPEN.with(|o| {
+        let mut o = o.borrow_mut();
+        if o.0.is_none() {
+            o.1.extend(paths.iter().cloned());
+        }
+        o.0.clone()
+    });
+    if let Some(f) = f {
+        f(paths);
+    }
+}
+
 /// The app icon comes from the bundle (`AppIcon.icns`) on macOS.
 pub fn app_icon(_name: &str, _svg: &[u8]) {}
 

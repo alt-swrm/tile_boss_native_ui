@@ -48,6 +48,42 @@ cat >"$app/Contents/Info.plist" <<PLIST
   <key>NSDocumentsFolderUsageDescription</key><string>Tile Boss opens photos and saves prints and projects in folders you choose.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Tile Boss opens photos and saves prints and projects in folders you choose.</string>
   <key>NSRemovableVolumesUsageDescription</key><string>Tile Boss opens photos from memory cards and external drives.</string>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>dev.tileboss.album</string>
+      <key>UTTypeDescription</key><string>Tile Boss Album</string>
+      <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+      <key>UTTypeIconFile</key><string>AppIcon</string>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>tbalbum</string></array></dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>dev.tileboss.layout</string>
+      <key>UTTypeDescription</key><string>Tile Boss Album Layout</string>
+      <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+      <key>UTTypeIconFile</key><string>AppIcon</string>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>tblayout</string></array></dict>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Tile Boss Album</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>CFBundleTypeIconFile</key><string>AppIcon</string>
+      <key>LSItemContentTypes</key><array><string>dev.tileboss.album</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Tile Boss Album Layout</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>CFBundleTypeIconFile</key><string>AppIcon</string>
+      <key>LSItemContentTypes</key><array><string>dev.tileboss.layout</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST

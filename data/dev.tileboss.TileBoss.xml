@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- File types of Tile Boss (shared-mime-info). Installed by install.sh. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-tileboss-album">
+    <comment>Tile Boss album</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="dev.tileboss.TileBoss"/>
+    <glob pattern="*.tbalbum"/>
+  </mime-type>
+  <mime-type type="application/x-tileboss-layout">
+    <comment>Tile Boss album layout</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="dev.tileboss.TileBoss"/>
+    <glob pattern="*.tblayout"/>
+  </mime-type>
+</mime-info>

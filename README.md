@@ -53,6 +53,19 @@ Install from the tarball: `./install.sh` (to `~/.local`), or
 Settings and saved templates live in `~/.local/share/dev.tileboss.tile_boss`,
 the same place and format as the Flutter app, so both share them.
 
+## Files
+
+| Extension | Holds | |
+|---|---|---|
+| `.tbalbum` | a project: album layout, spreads, photo placements | Open/Save Project |
+| `.tblayout` | an album layout (template) | Album → import/export |
+
+Both are JSON inside. Open dialogs also take `.json` (older versions and
+the Flutter app, whose dialogs only show `.json`: rename to use a file
+there). `tile-boss FILE…` opens albums and layouts; `install.sh` registers
+the types (`application/x-tileboss-album`, `application/x-tileboss-layout`)
+so Files opens them in Tile Boss, and the Mac app declares them for Finder.
+
 ### macOS
 
 Native AppKit build (macOS 13 Ventura or newer, Intel and Apple Silicon),

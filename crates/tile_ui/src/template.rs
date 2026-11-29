@@ -11,9 +11,10 @@ use tile_core::layout::{
     RightPageMode, SlotSpec, VAlign,
 };
 
-use crate::app::{Topic, app};
+use crate::app::{Tab, Topic, app};
 use crate::canvas::{self, Scene};
 use crate::filedlg;
+use crate::model::doc;
 use crate::model::edit::{self, EditPage, SlotSource};
 use crate::model::geom::{Guide, Pt, Rect, SpreadViewport, snap};
 use crate::model::settings::DialogKind;
@@ -568,6 +569,20 @@ fn library_group() -> W {
     g
 }
 
+/// A layout file opened from the system: becomes the album template.
+pub fn open_layout_file(path: &str) {
+    match std::fs::read_to_string(path)
+        .map_err(|e| e.to_string())
+        .and_then(|s| AlbumTemplate::from_json(&s).map_err(|e| e.to_string()))
+    {
+        Ok(t) => {
+            load(t);
+            app().show_tab(Tab::Album);
+        }
+        Err(e) => crate::errors::show("Cannot open layout", &format!("{path}: {e}")),
+    }
+}
+
 fn load(t: AlbumTemplate) {
     apply(t, None);
     set_sel(|s| s.message = None);
@@ -616,7 +631,7 @@ fn import_template() {
     filedlg::open(
         DialogKind::Template,
         "Import Template",
-        Some(&filedlg::JSON),
+        Some(&filedlg::LAYOUTS),
         false,
         |paths| {
             let Some(p) = paths.first() else { return };
@@ -647,9 +662,10 @@ fn export_template() {
     filedlg::save(
         DialogKind::Template,
         "Export Template",
-        Some(&filedlg::JSON),
-        &format!("{safe}.json"),
+        Some(&filedlg::LAYOUTS),
+        &doc::suggest_name(None, &safe, doc::LAYOUT_EXT),
         move |p| {
+            let p = doc::ensure_ext(&p, doc::LAYOUT_EXT);
             let r = t
                 .to_json()
                 .map_err(|e| e.to_string())

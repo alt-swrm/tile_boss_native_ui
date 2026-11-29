@@ -127,6 +127,12 @@ fn next() {
             a.st.borrow_mut().project_path = Some(arg.to_string());
             crate::actions::save_project(false);
         }
+        // Write the open project's path (or nothing) to a file: lets CI
+        // check what a launch with a document opened.
+        "project-path" => {
+            let p = a.st.borrow().project_path.clone().unwrap_or_default();
+            let _ = std::fs::write(arg, p);
+        }
         "quit" => {
             crate::tk::shell::quit();
             return;

@@ -776,15 +776,24 @@ fn page_name(page: EditPage, mode: RightPageMode) -> &'static str {
     }
 }
 
-fn orientation_icon(o: PrintOrientation) -> &'static str {
-    match o {
-        PrintOrientation::Portrait => "▯",
-        PrintOrientation::Landscape => "▭",
-    }
+fn orientation_icon(o: PrintOrientation) -> W {
+    tk::icon(
+        match o {
+            PrintOrientation::Portrait => tk::ICON_PORTRAIT,
+            PrintOrientation::Landscape => tk::ICON_LANDSCAPE,
+        },
+        16,
+    )
 }
 
 /// A pocket chip: select toggle + remove button.
-fn chip(id: &str, text: &str, selected: bool, on_remove: Option<Box<dyn Fn()>>) -> W {
+fn chip(
+    id: &str,
+    orientation: PrintOrientation,
+    text: &str,
+    selected: bool,
+    on_remove: Option<Box<dyn Fn()>>,
+) -> W {
     let c = tk::linked();
     let idc = id.to_string();
     let t = tk::toggle(text, selected, move |_| {
@@ -796,6 +805,10 @@ fn chip(id: &str, text: &str, selected: bool, on_remove: Option<Box<dyn Fn()>>) 
         });
     })
     .tooltip(&format!("Pocket {id}"));
+    let row = tk::hbox(6).halign(Align::Center);
+    tk::add(row, orientation_icon(orientation));
+    tk::add(row, tk::label(text));
+    tk::set_button_child(t, row);
     tk::add(c, t);
     if let Some(f) = on_remove {
         let x = tk::icon_button("window-close-symbolic", "Remove pocket", f);
@@ -846,12 +859,8 @@ fn build_pages_body(body: W) {
                 chips,
                 chip(
                     &id,
-                    &format!(
-                        "{} {} · {}",
-                        orientation_icon(f.spec.orientation),
-                        f.name,
-                        f.spec.print.label
-                    ),
+                    f.spec.orientation,
+                    &format!("{} · {}", f.name, f.spec.print.label),
                     selected.as_deref() == Some(id.as_str()),
                     remove,
                 ),
@@ -921,7 +930,8 @@ fn build_pages_body(body: W) {
                 chips,
                 chip(
                     &id,
-                    &format!("{} {}", orientation_icon(s.orientation), s.print.label),
+                    s.orientation,
+                    &s.print.label,
                     selected.as_deref() == Some(id.as_str()),
                     Some(Box::new(move || {
                         apply_page(edit_page, edit::remove_pocket(&p, c, r), None)
@@ -1264,8 +1274,11 @@ fn build_pocket(holder: W) {
 
     // Orientation.
     let idc = id.clone();
-    let orient = Segmented::new(
-        &["▯ Portrait", "▭ Landscape"],
+    let orient = Segmented::with_icons(
+        &[
+            (tk::ICON_PORTRAIT, "Portrait"),
+            (tk::ICON_LANDSCAPE, "Landscape"),
+        ],
         if spec.orientation == PrintOrientation::Portrait {
             0
         } else {

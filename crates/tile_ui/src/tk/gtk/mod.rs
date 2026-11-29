@@ -843,6 +843,9 @@ impl W {
 }
 
 pub fn icon(name: &str, px: i32) -> W {
+    if let Some(d) = builtin_icon(name, px) {
+        return d;
+    }
     let c = cs(name);
     let i = unsafe {
         if is_gtk4() {
@@ -853,6 +856,39 @@ pub fn icon(name: &str, px: i32) -> W {
     };
     unsafe { gtk::gtk_image_set_pixel_size(i, px) };
     shown(i)
+}
+
+/// The tk built-in icons ([`super::ICON_PORTRAIT`] …), drawn in the text colour.
+fn builtin_icon(name: &str, px: i32) -> Option<W> {
+    let portrait = match name {
+        super::ICON_PORTRAIT => true,
+        super::ICON_LANDSCAPE => false,
+        _ => return None,
+    };
+    let a = super::draw::drawing(move |cr, w, h| {
+        // A 10x15 print in a 16 px box, like Material's crop_portrait.
+        let k = px as f64 / 16.0;
+        let (long, short) = (13.0 * k, 9.0 * k);
+        let (pw, ph) = if portrait {
+            (short, long)
+        } else {
+            (long, short)
+        };
+        let lw = 1.5 * k;
+        let x = ((w - pw) / 2.0).round() + lw / 2.0;
+        let y = ((h - ph) / 2.0).round() + lw / 2.0;
+        cr.color(super::draw::Palette::current().fg);
+        cr.line_width(lw);
+        cr.rounded(x, y, pw - lw, ph - lw, 1.5 * k);
+        cr.stroke();
+    })
+    .valign(Align::Center);
+    super::draw::content_size(a, px, px);
+    Some(a)
+}
+
+fn is_builtin_icon(name: &str) -> bool {
+    matches!(name, super::ICON_PORTRAIT | super::ICON_LANDSCAPE)
 }
 
 fn connect_clicked(b: P, f: impl Fn() + 'static) {
@@ -880,7 +916,7 @@ pub fn primary_button(text: &str, f: impl Fn() + 'static) -> W {
 pub fn icon_text_button(icon_name: &str, text: &str, f: impl Fn() + 'static) -> W {
     let b = unsafe { gtk::gtk_button_new() };
     shown(b);
-    if is_adw() {
+    if is_adw() && !is_builtin_icon(icon_name) {
         let c = unsafe { adw::adw_button_content_new() };
         unsafe {
             let i = cs(icon_name);
@@ -1921,14 +1957,18 @@ pub fn on_widget_destroy(w: W, f: impl Fn() + 'static) {
 // --- Segmented control ------------------------------------------------------------
 
 /// Linked toggle buttons, one active at a time.
-pub(crate) fn segmented(items: &[&str], selected: usize, f: impl Fn(usize) + 'static) -> Segmented {
+pub(crate) fn segmented(
+    items: &[(Option<&str>, &str)],
+    selected: usize,
+    f: impl Fn(usize) + 'static,
+) -> Segmented {
     let row = linked();
     let f = std::rc::Rc::new(f);
     let buttons: std::rc::Rc<std::cell::RefCell<Vec<W>>> = Default::default();
-    for (i, it) in items.iter().enumerate() {
+    for (i, &(icon_name, text)) in items.iter().enumerate() {
         let f = f.clone();
         let bs = buttons.clone();
-        let b = toggle(it, i == selected, move |on| {
+        let b = toggle(text, i == selected, move |on| {
             let bs = bs.borrow();
             if on {
                 quietly(|| {
@@ -1944,6 +1984,12 @@ pub(crate) fn segmented(items: &[&str], selected: usize, f: impl Fn(usize) + 'st
                 quietly(|| set_toggle(bs[i], true));
             }
         });
+        if let Some(name) = icon_name {
+            let h = hbox(6).halign(Align::Center);
+            add(h, icon(name, 16));
+            add(h, label(text));
+            set_button_child(b, h);
+        }
         add(row, b);
         buttons.borrow_mut().push(b);
     }

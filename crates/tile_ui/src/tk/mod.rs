@@ -102,6 +102,12 @@ impl Menu {
     }
 }
 
+/// Built-in icon: an upright print (outlined 2:3 rounded rectangle). Drawn
+/// by the GTK backend (themes have no such icon); an SF Symbol on macOS.
+pub const ICON_PORTRAIT: &str = "tb-portrait-symbolic";
+/// Built-in icon: a landscape print, see [`ICON_PORTRAIT`].
+pub const ICON_LANDSCAPE: &str = "tb-landscape-symbolic";
+
 /// Mutually exclusive choices (a segmented control): linked toggle buttons
 /// on GTK, `NSSegmentedControl` on macOS.
 pub struct Segmented {
@@ -113,7 +119,18 @@ pub struct Segmented {
 
 impl Segmented {
     pub fn new(items: &[&str], selected: usize, f: impl Fn(usize) + 'static) -> Segmented {
-        backend::segmented(items, selected, f)
+        let items: Vec<(Option<&str>, &str)> = items.iter().map(|t| (None, *t)).collect();
+        backend::segmented(&items, selected, f)
+    }
+
+    /// Like [`Segmented::new`], each item an (icon name, label) pair.
+    pub fn with_icons(
+        items: &[(&str, &str)],
+        selected: usize,
+        f: impl Fn(usize) + 'static,
+    ) -> Segmented {
+        let items: Vec<(Option<&str>, &str)> = items.iter().map(|(i, t)| (Some(*i), *t)).collect();
+        backend::segmented(&items, selected, f)
     }
 
     /// Select item `i` (without calling the callback).

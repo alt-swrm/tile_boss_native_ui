@@ -1039,6 +1039,8 @@ impl W {
 /// GNOME symbolic icon name → SF Symbol.
 fn sf_symbol(name: &str) -> &'static str {
     match name.trim_end_matches("-symbolic") {
+        "tb-portrait" => "rectangle.portrait",
+        "tb-landscape" => "rectangle",
         "dialog-warning" => "exclamationmark.triangle",
         "document-open" => "doc",
         "document-print" => "printer",
@@ -2226,8 +2228,12 @@ pub fn on_widget_destroy(w: W, f: impl Fn() + 'static) {
 // --- Segmented control ------------------------------------------------------------
 
 /// A native segmented control, one segment selected.
-pub(crate) fn segmented(items: &[&str], selected: usize, f: impl Fn(usize) + 'static) -> Segmented {
-    let labels: Vec<Retained<NSString>> = items.iter().map(|s| ns(s)).collect();
+pub(crate) fn segmented(
+    items: &[(Option<&str>, &str)],
+    selected: usize,
+    f: impl Fn(usize) + 'static,
+) -> Segmented {
+    let labels: Vec<Retained<NSString>> = items.iter().map(|(_, s)| ns(s)).collect();
     let t = target();
     let seg = unsafe {
         NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
@@ -2238,6 +2244,11 @@ pub(crate) fn segmented(items: &[&str], selected: usize, f: impl Fn(usize) + 'st
             mtm(),
         )
     };
+    for (i, (icon_name, _)) in items.iter().enumerate() {
+        if let Some(img) = icon_name.and_then(|n| symbol(n, 14.0)) {
+            seg.setImage_forSegment(Some(&img), i as isize);
+        }
+    }
     seg.setSelectedSegment(selected as isize);
     let w = reg::own(seg, Kind::Leaf);
     reg::with(w, |e| {

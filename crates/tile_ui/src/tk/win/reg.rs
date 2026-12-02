@@ -63,6 +63,9 @@ pub struct Entry {
     pub kids: Vec<usize>,
     /// Inner windows, meaning depends on the widget.
     pub parts: Vec<usize>,
+    /// Top-level windows: the window this one belongs to (kept out of
+    /// `parts`, which `subtree` walks).
+    pub owner: usize,
     pub classes: Vec<String>,
     pub name: String,
     /// Label text (labels, icons: the glyph).

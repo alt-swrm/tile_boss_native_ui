@@ -52,15 +52,8 @@ pub(super) fn paint_canvas(h: HWND) {
     let r = ps.rcPaint;
     let (pw, ph) = (r.right - r.left, r.bottom - r.top);
     if pw > 0 && ph > 0 {
-        let t0 = std::time::Instant::now();
         let px = render_part(x, r);
-        let t1 = t0.elapsed();
         blit(dc, &px, r.left, r.top);
-        eprintln!(
-            "PAINTTIME {pw}x{ph} render {:?} total {:?}",
-            t1,
-            t0.elapsed()
-        );
     }
     // SAFETY: pairs BeginPaint.
     unsafe { EndPaint(h, &ps) };

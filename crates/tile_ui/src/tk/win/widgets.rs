@@ -224,7 +224,7 @@ pub(crate) fn set_button_image(b: W) {
     let side = (16.0 * k).round() as i32;
     let alpha = super::classes::glyph_alpha(glyph(&name), side);
     let normal = super::classes::colors().text;
-    let off = super::classes::rgb(160, 160, 160);
+    let off = super::classes::colors().disabled;
     let mut strip = super::paint::Buf::new(side * 6, side);
     {
         let px = strip.pixels();
@@ -911,7 +911,123 @@ fn tooltip_window() -> HWND {
     // SAFETY: our tooltip; wrap long tips.
     unsafe { SendMessageW(h, TTM_SETMAXTIPWIDTH, 0, 400) };
     TOOLTIP.with(|t| t.set(h as usize));
+    if super::theme::is_dark() {
+        super::theme::set_theme(h, "DarkMode_Explorer");
+    }
     h
+}
+
+/// The tooltip follows light / dark.
+pub(super) fn retheme_tooltips() {
+    let t = TOOLTIP.with(|t| t.get());
+    if t != 0 {
+        super::theme::set_theme(t as HWND, "DarkMode_Explorer");
+    }
+}
+
+/// Paint a check box in dark mode: the themed box, then its label in
+/// the palette's text colour (custom draw, pre-paint stage).
+pub(super) fn draw_check(cd: &windows_sys::Win32::UI::Controls::NMCUSTOMDRAW) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        DT_HIDEPREFIX, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DrawFocusRect, FillRect,
+    };
+    use windows_sys::Win32::UI::Controls::{
+        BP_CHECKBOX, CBS_CHECKEDDISABLED, CBS_CHECKEDHOT, CBS_CHECKEDNORMAL, CBS_CHECKEDPRESSED,
+        CBS_UNCHECKEDDISABLED, CBS_UNCHECKEDHOT, CBS_UNCHECKEDNORMAL, CBS_UNCHECKEDPRESSED,
+        CDIS_FOCUS, CDIS_HOT, CDIS_SELECTED, CloseThemeData, DrawThemeBackground, GetThemePartSize,
+        OpenThemeData, TS_DRAW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetParent;
+    let h = cd.hdr.hwndFrom;
+    let b = super::wh(h);
+    let dc = cd.hdc;
+    let rc = cd.rc;
+    let on = state_of(b);
+    let st = cd.uItemState;
+    let enabled = super::effective_sensitive(b);
+    let state = match (on, enabled, st & CDIS_SELECTED != 0, st & CDIS_HOT != 0) {
+        (true, false, ..) => CBS_CHECKEDDISABLED,
+        (true, _, true, _) => CBS_CHECKEDPRESSED,
+        (true, _, _, true) => CBS_CHECKEDHOT,
+        (true, ..) => CBS_CHECKEDNORMAL,
+        (false, false, ..) => CBS_UNCHECKEDDISABLED,
+        (false, _, true, _) => CBS_UNCHECKEDPRESSED,
+        (false, _, _, true) => CBS_UNCHECKEDHOT,
+        (false, ..) => CBS_UNCHECKEDNORMAL,
+    };
+    let c = super::classes::colors();
+    // SAFETY: drawing on the control's DC during its paint; the theme
+    // handle is closed before returning.
+    unsafe {
+        let parent = super::wh(GetParent(h));
+        FillRect(
+            dc,
+            &rc,
+            super::classes::brush(super::classes::bg_color(parent)),
+        );
+        let class = wide("Button");
+        let theme = OpenThemeData(h, class.as_ptr());
+        let k = super::ui_scale();
+        let mut side = windows_sys::Win32::Foundation::SIZE {
+            cx: (13.0 * k) as i32,
+            cy: (13.0 * k) as i32,
+        };
+        if theme != 0 {
+            GetThemePartSize(
+                theme,
+                dc,
+                BP_CHECKBOX,
+                state,
+                std::ptr::null(),
+                TS_DRAW,
+                &mut side,
+            );
+        }
+        let top = (rc.top + rc.bottom - side.cy) / 2;
+        let bx = RECT {
+            left: rc.left,
+            top,
+            right: rc.left + side.cx,
+            bottom: top + side.cy,
+        };
+        if theme != 0 {
+            DrawThemeBackground(theme, dc, BP_CHECKBOX, state, &bx, std::ptr::null());
+            CloseThemeData(theme);
+        }
+        let mut buf = [0u16; 256];
+        let n = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW(
+            h,
+            buf.as_mut_ptr(),
+            buf.len() as i32,
+        );
+        let text = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        let font = super::classes::label_font(b);
+        let mut tr = RECT {
+            left: bx.right + (4.0 * k) as i32,
+            ..rc
+        };
+        let colour = if enabled { c.text } else { c.disabled };
+        super::classes::draw_text_on(
+            dc,
+            &text,
+            font,
+            colour,
+            &mut tr,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_HIDEPREFIX,
+        );
+        if st & CDIS_FOCUS != 0 {
+            let (tw, th) = super::classes::text_size(&text.replace('&', ""), font, None);
+            let (tw, th) = (tw * k, th * k);
+            let fr = RECT {
+                left: tr.left - 1,
+                top: (rc.top + rc.bottom - th as i32) / 2 - 1,
+                right: tr.left + tw as i32 + 1,
+                bottom: (rc.top + rc.bottom + th as i32) / 2 + 1,
+            };
+            DrawFocusRect(dc, &fr);
+        }
+    }
 }
 
 pub(crate) fn set_tooltip(w: W, text: &str) {

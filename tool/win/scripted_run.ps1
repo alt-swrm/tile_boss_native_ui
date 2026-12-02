@@ -37,6 +37,8 @@ $s += ";export:$Out\export;wait:300;result;wait:1000;shot:$Out\4-result.png"
 $s += ";prefs;wait:600;shot:$Out\5-prefs.png"
 $s += ";browser:$root\tests\fixtures;wait:1500;shot:$Out\6-browser.png"
 $s += ";shortcuts;wait:600;shot:$Out\7-shortcuts.png"
+# Closing a window must leave the main window (and the app) running.
+$s += ";close;wait:300;prefs;wait:300;close;wait:300;theme:dark;wait:300;shot:$Out\7b-dark.png;theme:light"
 $s += ";custom-size:L-c1-r1;wait:600;shot:$Out\8-custom-size.png;quit"
 if (-not (Run "light" $s)) { $fail = 1 }
 $n = @(Get-ChildItem -Recurse "$Out\export" -Filter *.jpg -ErrorAction SilentlyContinue).Count
@@ -58,7 +60,7 @@ if ($last -like "*rotation_deg: 0.0 }*") { Write-Host "FAIL: Shift+scroll did no
 $pk = @($log | Where-Object { $_ -like "pocket ${p}:*" -and $_ -notlike "*None*" } | Sort-Object -Unique)
 if ($pk.Count -ne 2) { Write-Host "FAIL: album drag gave $($pk.Count) distinct pocket rects, want 2"; $fail = 1 }
 
-foreach ($f in "1-photos", "2-album", "3-spreads", "4-result", "5-prefs", "6-browser", "7-shortcuts", "8-custom-size", "10-input-spreads", "11-input-album") {
+foreach ($f in "1-photos", "2-album", "3-spreads", "4-result", "5-prefs", "6-browser", "7-shortcuts", "7b-dark", "8-custom-size", "10-input-spreads", "11-input-album") {
   if (-not (Test-Path "$Out\$f.png") -or (Get-Item "$Out\$f.png").Length -eq 0) { Write-Host "FAIL: no $f.png"; $fail = 1 }
 }
 Get-ChildItem -Name $Out

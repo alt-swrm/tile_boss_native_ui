@@ -31,7 +31,13 @@ pub fn install(win: W) {
     });
     tk::shell::action("preferences", &["<Primary>comma"], crate::prefs::show);
     tk::shell::action("about", &[], about);
-    tk::shell::action("shortcuts", &["<Primary>question"], shortcuts);
+    // F1 is where Windows users look for help.
+    let help: &[&str] = if cfg!(windows) {
+        &["<Primary>question", "F1"]
+    } else {
+        &["<Primary>question"]
+    };
+    tk::shell::action("shortcuts", help, shortcuts);
     tk::shell::action("quit", &["<Primary>q"], || tk::close(app().window.get()));
 
     // Delete / Backspace remove the selection (when no text field took it).
@@ -290,6 +296,14 @@ pub fn shortcuts() {
                 "Preferences"
             },
             "Ctrl+,",
+        ),
+        (
+            "Keyboard shortcuts",
+            if cfg!(windows) {
+                "F1 / Ctrl+?"
+            } else {
+                "Ctrl+?"
+            },
         ),
         ("Quit", "Ctrl+Q"),
     ];

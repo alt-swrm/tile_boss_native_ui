@@ -106,6 +106,8 @@ pub fn show() {
     tk::add(body, appearance);
     tk::add(body, picker);
     tk::add(body, perf);
+    #[cfg(windows)]
+    tk::add(body, file_types_group());
     tk::add(body, about);
     tk::add(content, tk::scrolled(tk::clamp(body, 600)).expand());
 
@@ -117,4 +119,50 @@ pub fn show() {
     });
     tk::close_on_escape(win);
     tk::present(win);
+}
+
+/// Windows: open `.tbalbum` / `.tblayout` with this copy (the portable zip
+/// has no installer to set it up).
+#[cfg(windows)]
+fn file_types_group() -> tk::W {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use crate::model::assoc::{State, describe};
+    let g = tk::group("Files", "");
+    let row = tk::action_row("Open .tbalbum and .tblayout files with Tile Boss", "");
+    // (row, Register, Remove), filled in once the buttons exist.
+    let parts: Rc<Cell<Option<(tk::W, tk::W, tk::W)>>> = Rc::new(Cell::new(None));
+    let refresh = {
+        let parts = parts.clone();
+        move |err: Option<String>| {
+            let Some((row, register, remove)) = parts.get() else {
+                return;
+            };
+            let state = tk::sys::file_types_state();
+            let text = match err {
+                Some(e) => e,
+                None => describe(&state),
+            };
+            tk::row_set_subtitle(row, &text);
+            register.sensitive(state != State::Here);
+            remove.sensitive(state != State::Off);
+        }
+    };
+    let r = refresh.clone();
+    let register = tk::button("Register", move || {
+        r(tk::sys::register_file_types().err());
+    });
+    let r = refresh.clone();
+    let remove = tk::button("Remove", move || {
+        r(tk::sys::unregister_file_types().err());
+    });
+    let buttons = tk::hbox(6).valign(Align::Center);
+    tk::add(buttons, register);
+    tk::add(buttons, remove);
+    tk::add(row, buttons);
+    tk::add(g, row);
+    parts.set(Some((row, register, remove)));
+    refresh(None);
+    g
 }

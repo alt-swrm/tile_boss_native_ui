@@ -22,10 +22,10 @@ use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, DefWindowProcW, GetClientRect, GetParent, GetWindowRect, HTTRANSPARENT, IDC_ARROW,
     LoadCursorW, MINMAXINFO, NONCLIENTMETRICSW, RegisterClassW, SPI_GETNONCLIENTMETRICS,
-    WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_HSCROLL, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NOTIFY, WM_PAINT, WM_SETCURSOR,
-    WM_SIZE, WM_VSCROLL, WNDCLASSW,
+    WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_HSCROLL,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NOTIFY,
+    WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_VSCROLL, WNDCLASSW,
 };
 
 use windows_sys::Win32::Graphics::Gdi::{COLOR_HIGHLIGHT, GetSysColor, SetViewportOrgEx};
@@ -87,7 +87,7 @@ pub fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     r as u32 | (g as u32) << 8 | (b as u32) << 16
 }
 
-/// The palette (light; dark comes with W4).
+/// The palette (light or dark, see `theme`).
 pub struct Colors {
     pub page: COLORREF,
     pub card: COLORREF,
@@ -102,9 +102,38 @@ pub struct Colors {
     pub osd: COLORREF,
     pub osd_text: COLORREF,
     pub placeholder: COLORREF,
+    /// Insensitive text and icons.
+    pub disabled: COLORREF,
+    /// Edit fields and drop-down lists (dark mode).
+    pub field: COLORREF,
+    /// Off switch: track outline and knob.
+    pub switch_edge: COLORREF,
+    pub switch_knob: COLORREF,
 }
 
 pub fn colors() -> Colors {
+    if super::theme::is_dark() {
+        // Windows 11 dark (Settings / Explorer).
+        return Colors {
+            page: rgb(32, 32, 32),
+            card: rgb(43, 43, 43),
+            card_border: rgb(29, 29, 29),
+            separator: rgb(29, 29, 29),
+            text: rgb(255, 255, 255),
+            dim: rgb(197, 197, 197),
+            error: rgb(255, 153, 164),
+            warning: rgb(252, 225, 0),
+            ok: rgb(108, 203, 95),
+            selected: rgb(56, 56, 56),
+            osd: rgb(60, 60, 60),
+            osd_text: rgb(255, 255, 255),
+            placeholder: rgb(230, 150, 40),
+            disabled: rgb(120, 120, 120),
+            field: rgb(45, 45, 45),
+            switch_edge: rgb(205, 205, 205),
+            switch_knob: rgb(205, 205, 205),
+        };
+    }
     Colors {
         page: rgb(243, 243, 243),
         card: rgb(251, 251, 251),
@@ -119,6 +148,10 @@ pub fn colors() -> Colors {
         osd: rgb(44, 44, 44),
         osd_text: rgb(255, 255, 255),
         placeholder: rgb(200, 120, 0),
+        disabled: rgb(160, 160, 160),
+        field: rgb(255, 255, 255),
+        switch_edge: rgb(134, 134, 134),
+        switch_knob: rgb(93, 93, 93),
     }
 }
 
@@ -375,7 +408,7 @@ pub fn label_color(x: W) -> COLORREF {
         p = w(unsafe { GetParent(hwnd(p)) });
     }
     if !super::effective_sensitive(x) {
-        rgb(160, 160, 160)
+        c.disabled
     } else if has("error") || has("badge-error") {
         c.error
     } else if has("warning") {
@@ -730,7 +763,7 @@ fn paint_switch(h: HWND) {
     let (tw, th) = (40.0 * s, 20.0 * s);
     let tx = ((buf.w as f64 - tw) / 2.0).floor();
     let ty = ((buf.h as f64 - th) / 2.0).floor();
-    let grey = rgb(160, 160, 160);
+    let grey = colors().disabled;
     if on {
         let fill = if enabled { accent_color() } else { grey };
         buf.rrect((tx, ty, tw, th), th / 2.0, Some(fill), None);
@@ -741,14 +774,14 @@ fn paint_switch(h: HWND) {
             rgb(255, 255, 255),
         );
     } else {
-        let edge = if enabled { rgb(134, 134, 134) } else { grey };
+        let edge = if enabled { colors().switch_edge } else { grey };
         buf.rrect(
             (tx, ty, tw, th),
             th / 2.0,
             Some(bg_color(x)),
             Some((edge, s.max(1.0))),
         );
-        let knob = if enabled { rgb(93, 93, 93) } else { grey };
+        let knob = if enabled { colors().switch_knob } else { grey };
         buf.circle(tx + th / 2.0, ty + th / 2.0, 6.0 * s, knob);
     }
     if focused {
@@ -792,7 +825,8 @@ unsafe extern "system" fn box_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         // Content of a button: clicks belong to the button.
         WM_NCHITTEST if super::widgets::in_button(w(h)) => HTTRANSPARENT as LRESULT,
-        WM_COMMAND | WM_NOTIFY | WM_HSCROLL | WM_VSCROLL | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+        WM_COMMAND | WM_NOTIFY | WM_HSCROLL | WM_VSCROLL | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN
+        | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             match super::control_message(w(h), msg, wp, lp) {
                 Some(r) => r,
                 // SAFETY: default handling.
@@ -857,12 +891,18 @@ unsafe extern "system" fn top_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             super::shell::menu_action(wp & 0xFFFF);
             0
         }
-        WM_COMMAND | WM_NOTIFY | WM_HSCROLL | WM_VSCROLL | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+        WM_COMMAND | WM_NOTIFY | WM_HSCROLL | WM_VSCROLL | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN
+        | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             match super::control_message(w(h), msg, wp, lp) {
                 Some(r) => r,
                 // SAFETY: default handling.
                 None => unsafe { DefWindowProcW(h, msg, wp, lp) },
             }
+        }
+        WM_SETTINGCHANGE => {
+            super::theme::setting_changed(lp);
+            // SAFETY: default handling.
+            unsafe { DefWindowProcW(h, msg, wp, lp) }
         }
         WM_ACTIVATE => {
             super::window_activated(w(h), (wp & 0xFFFF) != 0);
@@ -964,6 +1004,22 @@ unsafe extern "system" fn canvas_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             None => unsafe { DefWindowProcW(h, msg, wp, lp) },
         },
     }
+}
+
+/// Repaint a whole window: frame, client area, every child.
+pub fn invalidate_all(x: W) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow,
+    };
+    // SAFETY: our window.
+    unsafe {
+        RedrawWindow(
+            hwnd(x),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN,
+        )
+    };
 }
 
 /// Repaint `x` and its children.

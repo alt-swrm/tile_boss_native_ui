@@ -17,6 +17,7 @@ mod classes;
 mod layout;
 mod paint;
 mod reg;
+mod theme;
 mod widgets;
 
 pub use widgets::*;
@@ -26,9 +27,13 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{HBRUSH, HDC, SetBkColor, SetBkMode, TRANSPARENT};
+use windows_sys::Win32::Graphics::Gdi::{
+    HBRUSH, HDC, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::{NMHDR, NMUPDOWN, UDN_DELTAPOS};
+use windows_sys::Win32::UI::Controls::{
+    CDDS_PREPAINT, CDRF_SKIPDEFAULT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, NMUPDOWN, UDN_DELTAPOS,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetFocus, IsWindowEnabled, ReleaseCapture, SetCapture, SetFocus,
 };
@@ -155,6 +160,9 @@ pub(crate) fn make(class: &str, text: &str, style: u32, ex: u32, kind: Kind, rol
         Role::Container | Role::Label | Role::Icon | Role::Canvas
     ) {
         set_font(w, classes::label_font(w));
+    }
+    if theme::is_dark() {
+        theme::control(w);
     }
     w
 }
@@ -855,6 +863,18 @@ pub(crate) fn control_message(_parent: W, msg: u32, wp: WPARAM, lp: LPARAM) -> O
                 widgets::spin_step(wh(hdr.hwndFrom), ud.iDelta);
                 return Some(1);
             }
+            // Dark check boxes: Windows draws their text black, so we draw
+            // the label (the box itself comes from the dark theme).
+            if hdr.code == NM_CUSTOMDRAW
+                && theme::is_dark()
+                && reg::role(wh(hdr.hwndFrom)) == Role::Check
+            {
+                let cd = unsafe { &*(lp as *const NMCUSTOMDRAW) };
+                if cd.dwDrawStage == CDDS_PREPAINT {
+                    widgets::draw_check(cd);
+                    return Some(CDRF_SKIPDEFAULT as LRESULT);
+                }
+            }
             None
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
@@ -865,8 +885,20 @@ pub(crate) fn control_message(_parent: W, msg: u32, wp: WPARAM, lp: LPARAM) -> O
             unsafe {
                 SetBkMode(wp as HDC, TRANSPARENT as i32);
                 SetBkColor(wp as HDC, c);
+                SetTextColor(wp as HDC, classes::colors().text);
             }
             Some(classes::brush(c) as HBRUSH as LRESULT)
+        }
+        // Edit fields and drop-down lists: dark fields in dark mode (the
+        // system colours otherwise).
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX if theme::is_dark() => {
+            let c = classes::colors();
+            // SAFETY: wp is the control's DC.
+            unsafe {
+                SetBkColor(wp as HDC, c.field);
+                SetTextColor(wp as HDC, c.text);
+            }
+            Some(classes::brush(c.field) as HBRUSH as LRESULT)
         }
         _ => None,
     }
@@ -948,7 +980,9 @@ pub(crate) fn box_mouse(w: W, msg: u32, _wp: WPARAM, lp: LPARAM) -> bool {
 pub fn load_css(_css: &str) {}
 
 /// Light only for now (dark mode comes with W4).
-pub fn set_scheme(_s: Scheme) {}
+pub fn set_scheme(s: Scheme) {
+    theme::set_scheme(s);
+}
 
 /// The system accent colour (the selection highlight, as switches use),
 /// for canvases.
@@ -964,7 +998,7 @@ pub fn accent() -> Option<crate::tk::draw::Rgba> {
 
 /// Whether the UI is currently dark (for canvas colours).
 pub fn is_dark() -> bool {
-    false
+    theme::is_dark()
 }
 
 // --- Windows ----------------------------------------------------------------------------------
@@ -1054,11 +1088,14 @@ pub(crate) fn new_window(title: &str, width: f64, height: f64, root: W, owner: W
     assert!(!h.is_null(), "tk: cannot create a window");
     let w = reg::own(wh(h), Kind::Bin, Role::Container);
     shell::set_icon(w);
+    if theme::is_dark() {
+        theme::window(w);
+    }
     WINDOWS.with(|l| l.borrow_mut().push(w));
     reg::with(w, |e| {
         e.num[0] = width;
         e.num[1] = height;
-        e.parts = vec![owner.0 as usize];
+        e.owner = owner.0 as usize;
     });
     add(w, root);
     w
@@ -1167,8 +1204,7 @@ pub fn present(win: W) {
                 ch = layout::height(r, cw).1.max(80.0);
             }
         }
-        let owner =
-            W(reg::get(win, |e| e.parts.first().copied().unwrap_or(0)).unwrap_or(0) as *mut _);
+        let owner = W(reg::get(win, |e| e.owner).unwrap_or(0) as *mut _);
         let mut r = RECT {
             left: 0,
             top: 0,
@@ -1235,7 +1271,7 @@ pub fn close(win: W) {
     if !is_window(win) {
         return;
     }
-    let owner = W(reg::get(win, |e| e.parts.first().copied().unwrap_or(0)).unwrap_or(0) as *mut _);
+    let owner = W(reg::get(win, |e| e.owner).unwrap_or(0) as *mut _);
     if !owner.is_null() {
         // SAFETY: give the owner its input back before this window goes,
         // so Windows activates it instead of another app.

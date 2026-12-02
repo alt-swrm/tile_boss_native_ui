@@ -628,6 +628,41 @@ DLL imports. Direct2D stays the fallback if a machine turns out too slow.
 - Long paths: manifest `longPathAware`; paths stay `PathBuf` (UTF-16 via
   std), no `\\?\` handling needed elsewhere.
 
+**W4 status (2026-12-02): done.**
+- Dark mode (`tk/win/theme.rs`): follows Windows' "apps" choice
+  (`AppsUseLightTheme`, live on `WM_SETTINGCHANGE` / `ImmersiveColorSet`)
+  or the Settings override; switching restyles every open window. Title
+  bars via `DWMWA_USE_IMMERSIVE_DARK_MODE` (20, or 19 before 20H1) plus a
+  `WM_NCACTIVATE` flip so a caption already on screen repaints; native
+  controls via `DarkMode_Explorer` / `DarkMode_CFD` and `WM_CTLCOLOR*`
+  (edits, lists, statics); popup menus via the uxtheme ordinals (looked
+  up by ordinal, skipped when missing). Our drawing uses a Windows 11 dark
+  palette (`classes::colors()`). Check boxes are custom-drawn in dark mode
+  (themed box, our text: Windows draws their label black). Task dialogs
+  (alerts, About) stay light: Windows has no dark variant. Not tried:
+  native popup menus (the label Copy menu) in dark mode, Windows 10 1809
+  (the code takes the 1809 paths by build number).
+- File association: Settings → Files → "Open .tbalbum and .tblayout files
+  with Tile Boss": Register / Remove write or delete `HKCU\Software\Classes`
+  (ProgIDs `TileBoss.Album` / `TileBoss.Layout`, icon, open command,
+  `OpenWithProgids`; `SHChangeNotify`), no admin; the row says when it
+  points to another copy. Values and states are `model/assoc.rs` (unit
+  tests). Checked on win22_3: a saved album double-clicked through the
+  shell opens in a new window with that album; Remove leaves no keys.
+- Keyboard (checked with real key presses through virsh): F1 opens the
+  shortcuts (Windows only; listed there), Delete removes the selected
+  photo, Esc closes windows, Backspace / Alt+Up go up in the browser.
+  Ctrl+A / C / V / X / Z / Y in an edit field now stay with the field
+  (Ctrl+A no longer selects all pockets while typing a file prefix).
+- Bug fixed on the way (since W1): a window's owner was kept in `parts`,
+  which `reg::subtree` walks, so closing any owned window (Settings,
+  shortcuts) ran the main window's destroy hook and quit the app.
+  Scripted runs never closed a window, so CI didn't notice; new `close`
+  script step, used by `tool/win/scripted_run.ps1`, plus `theme:` and
+  `file-types:` steps.
+- Long paths: already in the manifest since W1 (`embed-manifest` default).
+- Removed a per-paint timing print left in W3's canvas code.
+
 ## W5. Packaging
 
 - `tool/win/build_release.sh` → `TileBoss-<version>-windows-x64.zip` and

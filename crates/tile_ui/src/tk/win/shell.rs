@@ -103,8 +103,7 @@ fn pre_key(focus: W, vk: u32) -> bool {
     });
     if let Some(s) = slot {
         // Text editing keys stay with an edit field (Ctrl+Z, Ctrl+A...).
-        let in_edit = reg::role(focus) == super::reg::Role::Edit;
-        if in_edit && m == CTRL && matches!(vk, 0x41 | 0x43 | 0x56 | 0x58 | 0x5A | 0x59) {
+        if super::input::edit_owns(focus, vk, m) {
             return false;
         }
         menu_action(s + FIRST_ID);

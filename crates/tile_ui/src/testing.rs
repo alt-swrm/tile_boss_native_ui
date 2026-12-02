@@ -21,8 +21,11 @@
 //! | `calibration:DIR` | export calibration prints |
 //! | `browser:DIR` | open the built-in photo browser at DIR |
 //! | `prefs` | open preferences |
+//! | `theme:system\|light\|dark` | switch the colour scheme (not saved) |
+//! | `file-types:register\|remove\|state` | Windows: set up / undo the .tbalbum / .tblayout association, print its state |
 //! | `about` | open the about dialog |
 //! | `shortcuts` | open the keyboard shortcuts window |
+//! | `close` | close the frontmost modal window (as Esc or its close button would) |
 //! | `click:ID[,MODS]` | click pocket ID on the current tab's canvas |
 //! | `drag:ID,DX,DY[,MODS]` | drag from pocket ID by (DX, DY) pixels |
 //! | `scroll:ID,N[,MODS]` | N wheel notches over pocket ID (positive = down) |
@@ -121,6 +124,26 @@ fn next() {
             }
         }),
         "prefs" => crate::prefs::show(),
+        "close" => match crate::tk::top_modal() {
+            Some(w) => crate::tk::close(w),
+            None => eprintln!("script: no window to close"),
+        },
+        #[cfg(windows)]
+        "file-types" => {
+            let r = match arg {
+                "register" => crate::tk::sys::register_file_types(),
+                "remove" => crate::tk::sys::unregister_file_types(),
+                _ => Ok(()),
+            };
+            if let Err(e) = r {
+                eprintln!("file-types: {e}");
+            }
+            eprintln!("file-types: {:?}", crate::tk::sys::file_types_state());
+        }
+        "theme" => match crate::model::settings::ThemeMode::parse(arg) {
+            Some(t) => crate::app::apply_theme(t),
+            None => eprintln!("script: unknown theme {arg:?}"),
+        },
         "about" => crate::actions::about(),
         "shortcuts" => crate::actions::shortcuts(),
         "click" | "drag" | "scroll" => pointer(cmd, arg),

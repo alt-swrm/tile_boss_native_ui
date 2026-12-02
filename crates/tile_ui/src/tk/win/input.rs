@@ -604,6 +604,14 @@ fn keyval(vk: u32) -> u32 {
     }
 }
 
+/// Ctrl+A / C / V / X / Z / Y in an edit field: the field's own select
+/// all, copy, paste, cut, undo (not the page's or app's shortcuts).
+pub(crate) fn edit_owns(focus: W, vk: u32, m: u32) -> bool {
+    reg::role(focus) == Role::Edit
+        && m == CTRL
+        && matches!(vk, 0x41 | 0x43 | 0x56 | 0x58 | 0x5A | 0x59)
+}
+
 /// A key press for `focus` (the window with keyboard focus): Enter in edit
 /// fields, then key handlers from `focus` up to its top-level window.
 /// Returns true when handled (the control doesn't see it).
@@ -616,6 +624,9 @@ pub(crate) fn key_down(focus: W, vk: u32) -> bool {
     }
     // Typing and caret keys belong to the edit field.
     if in_edit && m & (CTRL | ALT) == 0 && key != KEY_ESCAPE && key != KEY_RETURN {
+        return false;
+    }
+    if edit_owns(focus, vk, m) {
         return false;
     }
     let mut w = focus;

@@ -25,7 +25,7 @@ impl ThemeMode {
         }
     }
 
-    fn parse(s: &str) -> Option<ThemeMode> {
+    pub fn parse(s: &str) -> Option<ThemeMode> {
         match s {
             "system" => Some(ThemeMode::System),
             "light" => Some(ThemeMode::Light),

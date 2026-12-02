@@ -120,12 +120,14 @@ fn glyph(name: &str) -> char {
     let cp = match n {
         "list-add" => 0xE710,
         "window-close" => 0xE711,
-        "folder" => 0xE8B7,
-        "folder-open" => 0xE838,
+        // E8B7 / E838 are upright (a page-like folder) in Segoe MDL2
+        // Assets; these landscape ones are in both fonts.
+        "folder" => 0xF12B,
+        "folder-open" => 0xED25,
         "folder-pictures" => 0xE8B9,
         "folder-download" => 0xE896,
         "zoom-fit-best" => 0xE9A6,
-        "view-reveal" => 0xE838,
+        "view-reveal" => 0xED25,
         "user-trash" => 0xE74D,
         "image-x-generic" => 0xEB9F,
         "image-missing" => 0xE783,

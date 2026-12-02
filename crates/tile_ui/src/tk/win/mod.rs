@@ -561,6 +561,50 @@ pub(crate) fn scroll_wheel(w: W, wp: WPARAM) -> bool {
     true
 }
 
+/// The bar of scrolled window `w` was used: arrows, page (click on the
+/// track), thumb drag, Home / End.
+fn scroll_bar(w: W, vertical: bool, wp: WPARAM) -> bool {
+    if reg::kind(w) != Kind::Scroll {
+        return false;
+    }
+    let bar = if vertical { SB_VERT } else { SB_HORZ };
+    let mut si = SCROLLINFO {
+        cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+        fMask: SIF_ALL,
+        nMin: 0,
+        nMax: 0,
+        nPage: 0,
+        nPos: 0,
+        nTrackPos: 0,
+    };
+    // SAFETY: our window's scroll bar, plain query.
+    if unsafe { GetScrollInfo(hwnd(w), bar, &mut si) } == 0 {
+        return false;
+    }
+    let k = ui_scale();
+    let line = (48.0 * k) as i32;
+    let page = si.nPage as i32;
+    let pos = match (wp & 0xFFFF) as i32 {
+        SB_LINEUP => si.nPos - line,
+        SB_LINEDOWN => si.nPos + line,
+        SB_PAGEUP => si.nPos - page,
+        SB_PAGEDOWN => si.nPos + page,
+        SB_THUMBTRACK | SB_THUMBPOSITION => si.nTrackPos,
+        SB_TOP => si.nMin,
+        SB_BOTTOM => si.nMax,
+        _ => return true, // SB_ENDSCROLL
+    };
+    let (x, y) = reg::get(w, |e| (e.num[2], e.num[3])).unwrap_or_default();
+    // layout clamps to the range.
+    let p = pos as f64 / k;
+    if vertical {
+        scroll_to(w, x, p);
+    } else {
+        scroll_to(w, p, y);
+    }
+    true
+}
+
 /// Paned with both children; `pos` = start child size in px (<0: default).
 pub fn paned(orientation: i32, start: W, end: W, pos: i32, resize_start: bool) -> W {
     let p = tkbox(Kind::Paned {
@@ -854,7 +898,8 @@ pub(crate) fn control_message(_parent: W, msg: u32, wp: WPARAM, lp: LPARAM) -> O
             widgets::scrolled_control(wh(lp as HWND));
             Some(0)
         }
-        WM_VSCROLL => None,
+        // A scrolled window's own bar (lParam 0).
+        WM_HSCROLL | WM_VSCROLL => scroll_bar(_parent, msg == WM_VSCROLL, wp).then_some(0),
         WM_NOTIFY => {
             // SAFETY: lp points to the control's NMHDR (and NMUPDOWN for UDN_*).
             let hdr = unsafe { &*(lp as *const NMHDR) };

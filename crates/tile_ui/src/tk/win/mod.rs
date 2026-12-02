@@ -950,22 +950,16 @@ pub fn load_css(_css: &str) {}
 /// Light only for now (dark mode comes with W4).
 pub fn set_scheme(_s: Scheme) {}
 
-/// The system accent colour (DWM colorization), for canvases.
+/// The system accent colour (the selection highlight, as switches use),
+/// for canvases.
 pub fn accent() -> Option<crate::tk::draw::Rgba> {
-    let mut c = 0u32;
-    let mut opaque = 0i32;
-    // SAFETY: two out-parameters.
-    let ok =
-        unsafe { windows_sys::Win32::Graphics::Dwm::DwmGetColorizationColor(&mut c, &mut opaque) }
-            >= 0;
-    ok.then(|| {
-        crate::tk::draw::Rgba(
-            ((c >> 16) & 0xFF) as f64 / 255.0,
-            ((c >> 8) & 0xFF) as f64 / 255.0,
-            (c & 0xFF) as f64 / 255.0,
-            1.0,
-        )
-    })
+    let c = classes::accent_color();
+    Some(crate::tk::draw::Rgba(
+        (c & 0xFF) as f64 / 255.0,
+        ((c >> 8) & 0xFF) as f64 / 255.0,
+        ((c >> 16) & 0xFF) as f64 / 255.0,
+        1.0,
+    ))
 }
 
 /// Whether the UI is currently dark (for canvas colours).

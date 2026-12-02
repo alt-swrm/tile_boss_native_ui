@@ -14,9 +14,9 @@ use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, REC
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontIndirectW, CreateSolidBrush, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS,
     DT_LEFT, DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK,
-    DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetStockObject, GetTextFaceW, HBRUSH, HDC,
-    HFONT, HGDIOBJ, InvalidateRect, LOGFONTW, MapWindowPoints, NULL_BRUSH, PAINTSTRUCT, ReleaseDC,
-    ScreenToClient, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetTextFaceW, HBRUSH, HDC, HFONT, HGDIOBJ,
+    InvalidateRect, LOGFONTW, MapWindowPoints, PAINTSTRUCT, ReleaseDC, ScreenToClient,
+    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -31,8 +31,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::Win32::Graphics::Gdi::{COLOR_HIGHLIGHT, GetSysColor, SetViewportOrgEx};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_SPACE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CS_DROPSHADOW, DLGC_BUTTON, IDOK, PRF_CLIENT, SendMessageW, WM_CONTEXTMENU, WM_GETDLGCODE,
-    WM_KEYUP, WM_KILLFOCUS, WM_PRINTCLIENT, WM_SETFOCUS,
+    CS_DROPSHADOW, DLGC_BUTTON, DLGC_WANTARROWS, DLGC_WANTCHARS, IDOK, PRF_CLIENT, SendMessageW,
+    WM_CONTEXTMENU, WM_GETDLGCODE, WM_KEYUP, WM_KILLFOCUS, WM_PRINTCLIENT, WM_SETFOCUS,
 };
 
 use super::super::W;
@@ -204,6 +204,13 @@ fn base_font() -> (f64, [u16; 32]) {
     };
     BASE.with(|c| c.set(Some(b)));
     b
+}
+
+/// The UI font face (the system message font), NUL-terminated.
+pub fn ui_face() -> Vec<u16> {
+    let (_, face) = base_font();
+    let n = face.iter().position(|c| *c == 0).unwrap_or(face.len());
+    face[..n].iter().copied().chain([0]).collect()
 }
 
 /// Body text size in logical px (the system message font, 12 px usually).
@@ -444,6 +451,21 @@ fn client_size(x: W) -> (i32, i32) {
 /// A buffer the size of `x` showing what `x`'s ancestors draw at its
 /// place (page colour, cards, selected rows), then x's own decoration.
 pub fn background(x: W) -> Buf {
+    let (cw, ch) = client_size(x);
+    background_part(
+        x,
+        RECT {
+            left: 0,
+            top: 0,
+            right: cw,
+            bottom: ch,
+        },
+    )
+}
+
+/// Like [`background`], for the part `r` of x's client area only (big
+/// canvases paint what's invalid, not their whole area).
+pub fn background_part(x: W, r: RECT) -> Buf {
     let mut chain = vec![x];
     let mut p = x;
     loop {
@@ -455,9 +477,13 @@ pub fn background(x: W) -> Buf {
         chain.push(parent);
         p = parent;
     }
-    let (cw, ch) = client_size(x);
+    let (cw, ch) = (r.right - r.left, r.bottom - r.top);
     let mut buf = Buf::new(cw, ch);
     buf.fill(0, 0, cw, ch, colors().page);
+    let at = |a: W| {
+        let (ox, oy) = offset_in(a, x);
+        (ox - r.left, oy - r.top)
+    };
     // Inside a native button (content set with set_button_child): the
     // button paints its face (theme, state) and covers what's behind it.
     let button = chain
@@ -466,7 +492,7 @@ pub fn background(x: W) -> Buf {
     let from = match button {
         Some(i) => {
             let b = chain[i];
-            let (ox, oy) = offset_in(b, x);
+            let (ox, oy) = at(b);
             // SAFETY: the button draws its client area into our DC, moved
             // so its origin lands at its place in `x`.
             unsafe {
@@ -485,7 +511,7 @@ pub fn background(x: W) -> Buf {
     };
     for a in chain[..from].iter().rev() {
         if reg::role(*a) == Role::Container || *a == x {
-            let (ox, oy) = offset_in(*a, x);
+            let (ox, oy) = at(*a);
             decorate(*a, &mut buf, ox, oy);
         }
     }
@@ -552,6 +578,10 @@ fn paint_box(h: HWND) {
 }
 
 /// Draw `text` in `font` / `colour` into `r` with DrawText `flags`.
+pub fn draw_text_on(dc: HDC, text: &str, f: HFONT, colour: COLORREF, r: &mut RECT, flags: u32) {
+    draw_text(dc, text, f, colour, r, flags)
+}
+
 fn draw_text(dc: HDC, text: &str, f: HFONT, colour: COLORREF, r: &mut RECT, flags: u32) {
     let t = wide(text);
     // SAFETY: valid DC; font selected and restored; string length passed.
@@ -923,38 +953,16 @@ unsafe extern "system" fn canvas_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     match msg {
         WM_ERASEBKGND => 1,
         WM_PAINT => {
-            // SAFETY: standard WM_PAINT handling on our window.
-            unsafe {
-                let mut ps: PAINTSTRUCT = std::mem::zeroed();
-                let dc = BeginPaint(h, &mut ps);
-                let mut r = RECT {
-                    left: 0,
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                };
-                GetClientRect(h, &mut r);
-                FillRect(dc, &r, brush(rgb(232, 232, 232)));
-                let old = SelectObject(dc, GetStockObject(NULL_BRUSH));
-                SelectObject(dc, old);
-                SetBkMode(dc, TRANSPARENT as i32);
-                SetTextColor(dc, colors().dim);
-                let f = SelectObject(dc, font(base_px(), false, false, false) as HGDIOBJ);
-                let t = wide("Canvas (Direct2D, W3)");
-                DrawTextW(
-                    dc,
-                    t.as_ptr(),
-                    (t.len() - 1) as i32,
-                    &mut r,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
-                SelectObject(dc, f);
-                EndPaint(h, &ps);
-            }
+            super::draw::paint_canvas(h);
             0
         }
-        // SAFETY: default handling of other messages.
-        _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
+        // Keys go to the canvas's key handlers (arrows included).
+        WM_GETDLGCODE => (DLGC_WANTARROWS | DLGC_WANTCHARS) as LRESULT,
+        _ => match super::input::canvas_message(w(h), msg, wp, lp) {
+            Some(r) => r,
+            // SAFETY: default handling (unhandled wheel goes to the parent).
+            None => unsafe { DefWindowProcW(h, msg, wp, lp) },
+        },
     }
 }
 

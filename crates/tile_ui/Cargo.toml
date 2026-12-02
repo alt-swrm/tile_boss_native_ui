@@ -17,7 +17,6 @@ gdl = { path = "../gdl" }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
-    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Storage_Xps",
     "Win32_System_Com",
@@ -31,10 +30,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Controls_Dialogs",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Touch",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Canvases and offscreen drawing (CPU rasterizer, like cairo on Linux).
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 # COM interfaces (windows-sys has functions only): the shell's folder
 # picker now, Direct2D / DirectWrite / WIC with W3.
 windows = { version = "0.62", features = [

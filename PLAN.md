@@ -564,6 +564,43 @@ prototype is gone; the main window has the command bar with the "…" menu.
 - Accent colour for canvases: `DwmGetColorizationColor` / registry
   `AccentColor`, refreshed on `WM_DWMCOLORIZATIONCOLORCHANGED`.
 
+**W3 status (2026-12-02): done — on tiny-skia instead of Direct2D.**
+Decided while building: canvases and offscreen surfaces render on the CPU
+with tiny-skia (pure Rust, anti-aliased paths, masks, transforms,
+bilinear / bicubic patterns), the same approach as cairo on Linux, where
+these canvases already run well. One code path for windows and
+`Surface::render` (assembly maps), no COM device-loss handling, no new
+DLL imports. Direct2D stays the fallback if a machine turns out too slow.
+- `tk/win/draw.rs`: `Cr` keeps cairo's model (path stored in device space
+  as points are added, clip masks + clip bounds restored by save /
+  restore, image source painted with `paint`). Images keep a mip chain
+  (2 × 2 box) plus a 1 px transparent frame per level, so a photo is
+  rasterized only where it meets the clip (any rotation) and heavy
+  downscaling doesn't alias; bilinear on the mip level, bicubic only for
+  > 2× upscaling. Text: GDI grey-scale AA into a coverage mask,
+  composited in the current colour; Pango-style font names.
+- Canvas windows render only the invalid rect (photo grids can be very
+  tall) over what their ancestors draw, then `SetDIBitsToDevice`.
+- Measured on win22_3 (release, 1870 × 1434 device px canvas, two
+  photos): 16–26 ms a frame including rotation (was 80 ms with plain
+  bicubic and whole-image rasterizing); first paint of a big photo ~50 ms
+  (mip levels made once).
+- Input (`tk/win/input.rs`): press / move / release with capture, double
+  clicks as n_press 2, GTK-style drags, wheel with fractional notches
+  (precision touchpads; touchpad pinch arrives as Ctrl+wheel), horizontal
+  wheel, leave tracking, cursors (grab → hand, grabbing → size-all: no
+  stock open / closed hand), touchscreen pinch / rotate via `WM_GESTURE`
+  (rotation sign and feel not yet tried on real touch hardware).
+  `simulate` sends mouse messages straight to the canvas window with a
+  modifier override (Alt can't travel in mouse messages).
+- Checks: `tool/win/scripted_run.ps1` (CI) repeats the mac run — tabs,
+  export (2 prints + assembly map), result viewer, Settings, browser,
+  shortcuts, custom size dialog, and the canvas input checks (drag, scroll,
+  Shift+scroll rotates, Ctrl+click, Album Alt-drag: every step changes the
+  placement). Same steps pass on the VM through `vm_run.sh`. Unit tests
+  for `Cr` / `Surface` run on Windows (CI, VM): 54 pass.
+- Canvas accent = the system highlight colour (as the switches).
+
 ## W4. Windows specifics
 
 - Dark mode: title bar `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)`

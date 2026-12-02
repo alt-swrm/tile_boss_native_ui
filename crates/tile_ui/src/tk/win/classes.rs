@@ -21,12 +21,13 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, DefWindowProcW, GetClientRect, GetParent, GetWindowRect, HTTRANSPARENT, IDC_ARROW,
-    LoadCursorW, MINMAXINFO, NONCLIENTMETRICSW, RegisterClassW, SPI_GETNONCLIENTMETRICS,
-    WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_HSCROLL,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NOTIFY,
-    WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_VSCROLL, WNDCLASSW,
+    CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, DefWindowProcW, GetClientRect, GetParent, GetWindowRect,
+    HTTRANSPARENT, IDC_ARROW, LoadCursorW, MINMAXINFO, NONCLIENTMETRICSW, RegisterClassW,
+    SPI_GETNONCLIENTMETRICS, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
+    WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_HSCROLL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCHITTEST, WM_NOTIFY, WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE,
+    WM_VSCROLL, WNDCLASSW,
 };
 
 use windows_sys::Win32::Graphics::Gdi::{COLOR_HIGHLIGHT, GetSysColor, SetViewportOrgEx};
@@ -58,7 +59,13 @@ pub fn register() {
         (TOP, top_proc as WndProc, CS_DBLCLKS),
         (POPUP, top_proc as WndProc, CS_DROPSHADOW),
         (LABEL, label_proc as WndProc, CS_DBLCLKS),
-        (CANVAS, canvas_proc as WndProc, CS_DBLCLKS),
+        // Drawings scale and centre to the canvas size: repaint all of it
+        // when it changes, not just the uncovered strip.
+        (
+            CANVAS,
+            canvas_proc as WndProc,
+            CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW,
+        ),
         (SWITCH, switch_proc as WndProc, 0),
     ] {
         let class = wide(name);

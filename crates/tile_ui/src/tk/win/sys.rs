@@ -1,41 +1,251 @@
-//! Main loop, timers, opening files (W1): stub.
+//! Main-thread jobs, timers and desktop integration: a message-only window
+//! receives `WM_APP_IDLE` (queued jobs) and `WM_TIMER`; `ShellExecuteW`
+//! opens files and folders.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicIsize, Ordering};
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, HWND_MESSAGE, KillTimer, PostMessageW, RegisterClassW,
+    SW_SHOWNORMAL, SetTimer, WM_APP, WM_TIMER, WNDCLASSW,
+};
+
+use super::{hinst, wide};
+
+/// Posted to the message window: run the queued jobs.
+const WM_APP_IDLE: u32 = WM_APP + 1;
+
+type Job = Box<dyn FnOnce() + Send>;
+type LocalJob = Box<dyn FnOnce()>;
+
+/// Jobs from any thread.
+static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
+/// The message window (0 until `init`).
+static MSG_HWND: AtomicIsize = AtomicIsize::new(0);
+
+thread_local! {
+    static LOCAL: RefCell<VecDeque<LocalJob>> = const { RefCell::new(VecDeque::new()) };
+    static TIMERS: RefCell<HashMap<u32, Timer>> = RefCell::new(HashMap::new());
+    static NEXT: Cell<u32> = const { Cell::new(1) };
+}
+
+struct Timer {
+    f: std::rc::Rc<dyn Fn() -> bool>,
+    repeat: bool,
+}
+
+/// Create the message window (UI thread, before the first job).
+pub(super) fn init() {
+    let class = wide("TkMessages");
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(msg_proc),
+        hInstance: hinst(),
+        lpszClassName: class.as_ptr(),
+        // SAFETY: all-zero is valid for the remaining fields.
+        ..unsafe { std::mem::zeroed() }
+    };
+    // SAFETY: valid class description; the window is message-only.
+    let h = unsafe {
+        RegisterClassW(&wc);
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            hinst(),
+            std::ptr::null(),
+        )
+    };
+    MSG_HWND.store(h as isize, Ordering::SeqCst);
+}
+
+fn msg_hwnd() -> HWND {
+    MSG_HWND.load(Ordering::SeqCst) as HWND
+}
+
+fn wake() {
+    let h = msg_hwnd();
+    if !h.is_null() {
+        // SAFETY: posting to our own window; fails harmlessly once it's gone.
+        unsafe { PostMessageW(h, WM_APP_IDLE, 0, 0) };
+    }
+}
+
+unsafe extern "system" fn msg_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_APP_IDLE => {
+            run_jobs();
+            0
+        }
+        WM_TIMER => {
+            fire_timer(wp as u32);
+            0
+        }
+        // SAFETY: default handling of other messages.
+        _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
+    }
+}
+
+fn run_jobs() {
+    // Jobs queued while these run get their own wake-up.
+    let local: Vec<LocalJob> = LOCAL.with(|l| l.borrow_mut().drain(..).collect());
+    for j in local {
+        j();
+    }
+    let jobs: Vec<Job> = JOBS
+        .lock()
+        .map(|mut q| q.drain(..).collect())
+        .unwrap_or_default();
+    for j in jobs {
+        j();
+    }
+}
 
 /// Run `f` once on the main thread, from any thread.
 pub fn idle_once(f: impl FnOnce() + Send + 'static) {
-    todo!()
+    if let Ok(mut q) = JOBS.lock() {
+        q.push_back(Box::new(f));
+    }
+    wake();
 }
 
 /// Run `f` once from the main loop (call on the main thread).
 pub fn idle_local(f: impl FnOnce() + 'static) {
-    todo!()
+    LOCAL.with(|l| l.borrow_mut().push_back(Box::new(f)));
+    wake();
+}
+
+fn schedule(ms: u32, repeat: bool, f: std::rc::Rc<dyn Fn() -> bool>) -> u32 {
+    let id = NEXT.with(|n| {
+        let id = n.get();
+        n.set(id.wrapping_add(1).max(1));
+        id
+    });
+    TIMERS.with(|t| t.borrow_mut().insert(id, Timer { f, repeat }));
+    // SAFETY: timer on our message window, identified by `id`.
+    unsafe { SetTimer(msg_hwnd(), id as usize, ms.max(1), None) };
+    id
+}
+
+fn fire_timer(id: u32) {
+    let Some((f, repeat)) = TIMERS.with(|t| t.borrow().get(&id).map(|x| (x.f.clone(), x.repeat)))
+    else {
+        // SAFETY: stray timer of ours.
+        unsafe { KillTimer(msg_hwnd(), id as usize) };
+        return;
+    };
+    if !repeat {
+        cancel(id);
+    }
+    if !f() && repeat {
+        cancel(id);
+    }
 }
 
 /// Run `f` every `ms` milliseconds while it returns true; returns a timer id.
 pub fn timeout(ms: u32, f: impl Fn() -> bool + 'static) -> u32 {
-    todo!()
+    schedule(ms, true, std::rc::Rc::new(f))
 }
 
 /// Run `f` once after `ms` milliseconds; returns a timer id.
 pub fn timeout_once(ms: u32, f: impl FnOnce() + 'static) -> u32 {
-    todo!()
+    let f = Cell::new(Some(f));
+    schedule(
+        ms,
+        false,
+        std::rc::Rc::new(move || {
+            if let Some(f) = f.take() {
+                f()
+            }
+            false
+        }),
+    )
 }
 
 /// Stop a timer that hasn't fired (or finished) yet.
 pub fn cancel(id: u32) {
-    todo!()
+    if TIMERS.with(|t| t.borrow_mut().remove(&id)).is_some() {
+        // SAFETY: our own timer id.
+        unsafe { KillTimer(msg_hwnd(), id as usize) };
+    }
 }
 
 /// Open a file or folder with the default application (Explorer for folders).
 pub fn open_path(path: &str) -> Result<(), String> {
-    todo!()
+    let (verb, file) = (wide("open"), wide(path));
+    // SAFETY: NUL-terminated strings; no parent window.
+    let r = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Values above 32 mean success.
+    if r as usize > 32 {
+        Ok(())
+    } else {
+        Err(format!("cannot open {path}"))
+    }
+}
+
+/// "Windows 11 (build 26100)" / "Windows 10 (build 19045)"; Server builds
+/// report the client name of the same kernel.
+pub(super) fn windows_version() -> (u32, u32, u32) {
+    use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+    type RtlGetVersion = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
+    let ntdll = wide("ntdll.dll");
+    // SAFETY: ntdll is always loaded; RtlGetVersion fills the struct (unlike
+    // GetVersionEx it isn't capped by the manifest).
+    unsafe {
+        let m = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(ntdll.as_ptr());
+        let Some(p) = windows_sys::Win32::System::LibraryLoader::GetProcAddress(
+            m,
+            c"RtlGetVersion".as_ptr().cast(),
+        ) else {
+            return (0, 0, 0);
+        };
+        let f: RtlGetVersion = std::mem::transmute(p);
+        let mut v: OSVERSIONINFOW = std::mem::zeroed();
+        v.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+        f(&mut v);
+        (v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber)
+    }
+}
+
+fn version_text() -> String {
+    let (major, _, build) = windows_version();
+    let name = if major >= 10 && build >= 22000 {
+        "Windows 11"
+    } else {
+        "Windows 10"
+    };
+    format!("{name} (build {build})")
 }
 
 /// One line for Preferences: which toolkit is in use.
 pub fn toolkit_summary() -> String {
-    todo!()
+    format!("Win32 on {}", version_text())
 }
 
 /// Lines for the About dialog's debug info.
 pub fn toolkit_details() -> String {
-    todo!()
+    format!(
+        "toolkit: Win32 (Common Controls 6)\n{} ({})\n",
+        version_text(),
+        std::env::consts::ARCH
+    )
 }

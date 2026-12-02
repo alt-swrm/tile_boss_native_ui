@@ -11,8 +11,8 @@
 //! The backend supplies the widget tree, native control sizes and frame
 //! setting through [`Host`]; everything here is toolkit-free and tested.
 
-// Used by the mac backend; `tk/win` (still a stub) will be the second user.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// Used by the mac and win backends (and the tests).
+#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 
 use super::{Align, POLICY_NEVER, W};
 

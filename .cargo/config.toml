@@ -1,0 +1,8 @@
+# Windows: link the C runtime statically, so tile-boss.exe runs without the
+# Visual C++ redistributable. LNK4099: the static CRT names Microsoft's
+# build-machine PDBs, which are not available; harmless.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/IGNORE:4099"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/IGNORE:4099"]

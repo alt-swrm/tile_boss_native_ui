@@ -12,3 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 tile_ui = { path = "../crates/tile_ui" }
+
+[build-dependencies]
+embed-manifest = "1.5"

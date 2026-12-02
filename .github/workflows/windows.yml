@@ -1,0 +1,57 @@
+name: Windows
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    # Tests, then the Win32 app: build and a scripted run of
+    # each window layout prototype with screenshots (uploaded as artifacts).
+    # Windows 10 1809 is checked by hand on a VM (no hosted runner has it).
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ matrix.runner }}-cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Tests (core and toolkit-free UI model)
+        run: cargo test --locked -p tile_core -p tile_ui
+      - name: Build (debug)
+        run: cargo build --locked
+      - name: Scripted runs with screenshots
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force win-run | Out-Null
+          foreach ($c in 'menubar', 'commandbar') {
+            $out = "$PWD\win-run\$c"
+            New-Item -ItemType Directory -Force $out | Out-Null
+            $env:TB_WIN_CHROME = $c
+            $env:TB_DATA_DIR = "$out\data"
+            $env:TB_SCRIPT = "wait:1500;shot:$out\photos.png;tab:album;wait:800;shot:$out\album.png;tab:spreads;wait:800;shot:$out\spreads.png;prefs;wait:1200;shot:$out\prefs.png;quit"
+            $p = Start-Process target\debug\tile-boss.exe -PassThru -RedirectStandardError "$out\log.txt"
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$c run timed out" }
+            Get-Content "$out\log.txt"
+            if ($p.ExitCode -ne 0) { throw "$c run exited with $($p.ExitCode)" }
+            if (-not (Test-Path "$out\prefs.png")) { throw "$c run took no screenshots" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-run-${{ matrix.runner }}
+          path: win-run/

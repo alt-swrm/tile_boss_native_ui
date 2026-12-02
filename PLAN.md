@@ -443,6 +443,33 @@ type-checks with a stub `tk/win` (every function `todo!()`).
   (`win-run-*`). Release job builds both archs with the xwin script on
   Linux too, so the shipped binary is the cross-built one.
 
+**W1 status (2026-12-02): done.** The real `tk/win` backend runs every
+page on Windows (no `todo!()` left): containers on the shared layout,
+our own labels / icon glyphs (Segoe Fluent Icons, else MDL2), common
+controls for buttons, toggles, segments, check boxes, spin buttons (edit
++ up-down), scales (trackbar), entries, drop-downs, progress; settings
+and other modal windows (owner disabled while open), popovers (owned
+popup windows), menus (`TrackPopupMenuEx`), toasts, task dialogs for
+alerts and About (details expander), `GetOpenFileName` /
+`GetSaveFileName` / `SHBrowseForFolder`, `PrintWindow` screenshots.
+Both chrome prototypes are in `shell.rs` behind `TB_WIN_CHROME`.
+- Build: `tool/win/xwin.sh build` (cargo-xwin image
+  `tool/win/xwin.Dockerfile`), `tool/win/check_pe.sh` (system DLLs only;
+  `combase.dll` allowed: `windows-sys` links `CoTaskMemFree` there).
+  The icon resource is written by `app/build.rs` from the PNGs (no rc).
+- VM runs: `tool/win/vm_run.sh EXE OUTDIR NAME 'steps' [VAR=value]`
+  runs on win22_3's desktop via an interactive scheduled task (ssh alone
+  gives a desktop-less service session) and fetches log + screenshots.
+- CI: `.github/workflows/windows.yml` (x64 + ARM64 runners: tests, build,
+  scripted run of both chromes, screenshots `win-run-*`). The release
+  cross-build job comes with W5.
+- Still placeholders, for W2–W3: canvases (grey box "Canvas (Direct2D,
+  W3)"), `Surface::render` (white), pointer input / `simulate`, markup
+  styles (plain text), switches are check boxes, icon + text buttons
+  show text only, `selectable` labels, alert extra content, dark mode.
+  Page wording to adapt: "Show hidden files … names start with a dot".
+- macOS CI of the W0 layout refactor: green, screenshots unchanged.
+
 ## W2. Widgets
 
 | tk | Win32 |

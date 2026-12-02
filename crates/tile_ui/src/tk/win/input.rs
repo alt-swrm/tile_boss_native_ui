@@ -127,6 +127,15 @@ fn matches(want: u32, got: u32) -> bool {
     want == 0 || want == got
 }
 
+/// Whether `w` has click, release or drag handlers: a box with any gets
+/// the mouse messages canvases get.
+pub(crate) fn takes_pointer(w: W) -> bool {
+    reg::get(w, |e| {
+        !e.ev.click.is_empty() || !e.ev.release.is_empty() || !e.ev.drag.is_empty()
+    })
+    .unwrap_or(false)
+}
+
 /// Clicks: `f(n_press, x, y, button, mods)`; `button` 0 = any button.
 pub fn on_click(w: W, button: u32, f: impl Fn(i32, f64, f64, u32, u32) + 'static) -> P {
     reg::with(w, |e| e.ev.click.push((button, Rc::new(f))));

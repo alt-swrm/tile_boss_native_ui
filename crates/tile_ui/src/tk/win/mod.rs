@@ -958,20 +958,31 @@ pub(crate) fn box_mouse(w: W, msg: u32, _wp: WPARAM, lp: LPARAM) -> bool {
     if msg != WM_LBUTTONUP {
         return false;
     }
-    // A click on a row of a selectable list, or on an action row.
-    // SAFETY: parent of our window.
-    let parent = wh(unsafe { GetParent(hwnd(w)) });
-    if let Some(sel) = reg::get(parent, |e| e.on_select.clone()).flatten() {
-        let rows = layout::children(parent, false);
-        if let Some(i) = rows.iter().position(|r| *r == w) {
-            list_select(parent, Some(i));
-            if !syncing() {
-                sel(i);
+    // A click on a row of a selectable list, or on an action row: the
+    // click lands on the innermost box under the pointer (labels and icons
+    // let it through), so look from there up to the row.
+    let mut a = w;
+    while reg::exists(a) {
+        // SAFETY: the window's real parent (null / the desktop for a
+        // top-level window, which ends the walk; GetParent would give its
+        // owner).
+        let parent = wh(unsafe { GetAncestor(hwnd(a), GA_PARENT) });
+        if let Some(sel) = reg::get(parent, |e| e.on_select.clone()).flatten() {
+            let rows = layout::children(parent, false);
+            if let Some(i) = rows.iter().position(|r| *r == a) {
+                list_select(parent, Some(i));
+                if !syncing() {
+                    sel(i);
+                }
+                return true;
             }
+        }
+        if widgets::activate_row(a) {
             return true;
         }
+        a = parent;
     }
-    widgets::activate_row(w)
+    false
 }
 
 // --- Theme ----------------------------------------------------------------------------------

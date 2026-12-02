@@ -18,6 +18,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     InvalidateRect, LOGFONTW, MapWindowPoints, PAINTSTRUCT, ReleaseDC, ScreenToClient,
     SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
+use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, DefWindowProcW, GetClientRect, GetParent, GetWindowRect, HTTRANSPARENT, IDC_ARROW,
@@ -32,7 +33,9 @@ use windows_sys::Win32::Graphics::Gdi::{COLOR_HIGHLIGHT, GetSysColor, SetViewpor
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_SPACE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_DROPSHADOW, DLGC_BUTTON, DLGC_WANTARROWS, DLGC_WANTCHARS, IDOK, PRF_CLIENT, SendMessageW,
-    WM_CONTEXTMENU, WM_GETDLGCODE, WM_KEYUP, WM_KILLFOCUS, WM_PRINTCLIENT, WM_SETFOCUS,
+    WM_CAPTURECHANGED, WM_CONTEXTMENU, WM_GETDLGCODE, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
+    WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_PRINTCLIENT, WM_RBUTTONDBLCLK,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS,
 };
 
 use super::super::W;
@@ -839,6 +842,18 @@ unsafe extern "system" fn box_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             } else {
                 // SAFETY: default handling passes the wheel to the parent.
                 unsafe { DefWindowProcW(h, msg, wp, lp) }
+            }
+        }
+        // A box with click / drag handlers (a tile of the photo browser).
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP
+        | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MBUTTONDBLCLK | WM_MOUSEMOVE
+        | WM_MOUSELEAVE | WM_CAPTURECHANGED
+            if super::input::takes_pointer(w(h)) =>
+        {
+            match super::input::canvas_message(w(h), msg, wp, lp) {
+                Some(r) => r,
+                // SAFETY: default handling.
+                None => unsafe { DefWindowProcW(h, msg, wp, lp) },
             }
         }
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_SETCURSOR => {

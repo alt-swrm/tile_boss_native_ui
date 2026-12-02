@@ -45,6 +45,7 @@ tool/test_all.sh                   # tests, clippy -D warnings, rustfmt check
 ```sh
 tool/build_release.sh   # dist/tile-boss + dist/tile-boss-<ver>-linux-x86_64.tar.gz
 tool/test_matrix.sh     # runs dist/tile-boss on Ubuntu 20.04 / 22.04 / 24.04 in Docker
+tool/win/build_release.sh  # dist/win/TileBoss-<ver>-windows-{x64,arm64}.zip (portable, via cargo-xwin)
 ```
 
 Install from the tarball: `./install.sh` (to `~/.local`), or

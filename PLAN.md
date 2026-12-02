@@ -674,6 +674,26 @@ DLL imports. Direct2D stays the fallback if a machine turns out too slow.
   Signing follows `../setup/SIGNING-HANDOFF.md` if a certificate becomes
   available (Azure Trusted Signing is the cheapest route).
 
+**W5 status (2026-12-02): done.**
+- `tool/win/build_release.sh [x64|arm64]` (cargo-xwin from Linux, both
+  by default) → `dist/win/TileBoss-<version>-windows-{x64,arm64}.zip` +
+  `SHA256SUMS`; each zip holds one folder with `TileBoss.exe`,
+  `README.txt` (`data/win/README.txt`: running, SmartScreen, file types,
+  updating / removing, `%APPDATA%\TileBoss`), `LICENSE.txt`, `NOTICE.txt`
+  (CRLF). Both exes pass `check_pe.sh` (x64 ≈ 2.4 MB zipped, arm64 2.2 MB).
+- The exe carries version information (`app/build.rs`, `RT_VERSION` from
+  the Cargo version: description, product, copyright, original file
+  name), shown by Explorer's Properties and Task Manager.
+- CI: each Windows runner (x64, ARM64) also builds release and runs
+  `tool/win/package.ps1`: same zip, then the unzipped app is checked
+  (version info, starts, saves an album, opens it from argv); the zips
+  are uploaded as `TileBoss-windows-<runner>` artifacts.
+- Checked on win22_3: the x64 zip unzipped with Expand-Archive runs from
+  its folder; Register there, a saved album opened through the shell
+  opens in that copy; Remove leaves no keys; `package.ps1` passes under
+  Windows PowerShell 5.1 too.
+- Unsigned (SmartScreen on first start, as README says).
+
 ## Testing
 
 - Core/model tests run on the Windows runners (paths with drive letters,

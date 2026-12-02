@@ -1,10 +1,21 @@
 #!/bin/bash
-# Unit tests, clippy (-D warnings) and rustfmt; with --ui also a scripted
+# Unit tests, clippy (-D warnings, also for macOS and Windows) and rustfmt; with --ui also a scripted
 # run of every toolkit tier available on this machine under Xvfb.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+# The other platforms' backends, type-checked from here (no SDK needed);
+# skipped when the target isn't installed (rustup target add ...).
+for t in x86_64-apple-darwin x86_64-pc-windows-msvc; do
+  if rustup target list --installed 2>/dev/null | grep -qx "$t"; then
+    # gdl (dlopen) is Linux-only; tile_ui doesn't use it on Windows.
+    excl=(); [ "$t" = x86_64-pc-windows-msvc ] && excl=(--exclude gdl)
+    cargo clippy --workspace "${excl[@]}" --all-targets --target "$t" -- -D warnings
+  else
+    echo "clippy $t: skipped (rustup target add $t)"
+  fi
+done
 cargo test --workspace
 if [ "${1:-}" = --ui ]; then
   cargo build

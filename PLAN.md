@@ -318,3 +318,266 @@ Plan as written:
 - GitHub retiring Intel/Ventura runners — then CI builds on newer macOS
   with deployment target 13.0; runtime on 13.7.8 checked on the MacBook.
 - Grouped-row look has no direct AppKit widget; custom but small.
+
+---
+
+# Windows port — native Win32 (plan, 2026-12-02)
+
+Target: **Windows 11** (x64 and ARM64), floor **Windows 10 1809**
+(build 17763). One `tile-boss.exe` that needs no installer runtime, no
+VC++ redistributable, no .NET / Windows App SDK. Same idea as Linux and
+macOS, Windows-style (and as `../setup`, whose Win32 wizard already does
+most of the plumbing in Rust):
+
+| Linux | macOS | Windows |
+|---|---|---|
+| glibc 2.31 build | minos 13.0 | subsystem 10.0, manifest `supportedOS` Win10 |
+| libc-family `NEEDED` only | `/usr/lib` + system frameworks only | system DLLs only (kernel32, user32, gdi32, comctl32, comdlg32, shell32, ole32, uxtheme, dwmapi, d2d1, dwrite, windowscodecs), static CRT (`+crt-static`) |
+| optional symbols via `dlsym` | `respondsToSelector:` | `GetProcAddress` (Win11-only APIs, uxtheme dark-mode ordinals) |
+| `tool/check_elf.sh` | `tool/mac/check_macho.sh` | `tool/win/check_pe.sh` (imports allowlist, no `VCRUNTIME*` / `api-ms-win-crt-*`) |
+
+## Toolkit choice (decided here, recommendation)
+
+**Win32 + Common Controls 6, Direct2D/DirectWrite for canvases**, our own
+layout (the mac one, shared). Rejected:
+
+- WinUI 3 / Windows App SDK: needs its runtime installed or ~50 MB
+  bundled, no supported Rust story.
+- UWP XAML Islands: `windows-rs` dropped `Windows.UI.Xaml` bindings;
+  in maintenance mode.
+- Drawing every control ourselves: not native, and the point of the
+  project is native widgets.
+
+Cost of Win32: dated-but-native controls (Windows 11 restyles the common
+controls lightly), dark mode only partly supported (see Risks). Settings
+pages get a Windows 11 Settings look from our own card container.
+
+Bindings: `windows-sys` for flat Win32, `windows` (COM) for Direct2D,
+DirectWrite, `IFileDialog`, WIC. Both bind to system DLLs only.
+
+## W0. Shared layout and platform seams (Linux + mac, no behaviour change)
+
+Status (2026-12-02): done, except the macOS runtime check (needs a push for
+`macos.yml`'s screenshots).
+
+- `tk/layout.rs`: the layout engine, the layout types (`Kind`, `Props`,
+  `LabelProps`), a `Host` trait, `scroll_content` / `paned_first` helpers,
+  12 unit tests. `tk/mac/layout.rs` is now only the AppKit host (native
+  sizes, frames, NSScrollView, NSSplitView, window relayout) and keeps its API.
+- The registry stays in `tk/mac/reg.rs` for now: it is mostly retain /
+  view-tree handling. Move the common part when `tk/win` needs it, once
+  it's clear what's shared.
+- Backends: `all(unix, not(macos))` → gtk (gdl only there), `macos` →
+  mac, `windows` → `tk/win`: a `todo!()` stub generated from the mac
+  signatures. The whole app type-checks for Windows.
+- `browse`: Known Folders (`SHGetKnownFolderPath`), drive letters named
+  as Explorer does ("Local Disk (C:)"; empty drives skipped, network
+  drives not asked for a label), no "/" root, hidden/system attributes +
+  `desktop.ini` / `Thumbs.db`; `home_dir()` (`USERPROFILE`). Settings in
+  `%APPDATA%\TileBoss`. Shortcut texts already used Ctrl / Alt+Up off macOS.
+  "Up" from `C:\` stays disabled; the drives are in the sidebar.
+- `tool/test_all.sh` and `linux.yml` clippy the macOS and Windows targets
+  (`--exclude gdl` for Windows).
+- Checked on `win22_3` (Server 2022): `cargo xwin test --no-run` in the
+  `messense/cargo-xwin` image, both test binaries copied over: 73 core +
+  46 UI-model tests pass (fixture paths are baked in as `/io/...`, so the
+  EXIF fixture has to sit at `C:\io\...`; a `tool/win/test_vm.sh` in W1
+  should copy fixtures and set this up).
+
+- Extract the GTK-style box layout from `tk/mac/layout.rs` into a
+  toolkit-free `tk/layout.rs`: min/natural sizes, height-for-width,
+  `GtkBox` space distribution, align/margins, expand propagation, flow
+  lines. Backends supply a small trait (children, leaf measure, set frame,
+  scroll parts). Unit tests for allocation and flow (today only checked by
+  screenshots). mac switches to it; screenshots unchanged.
+- Likewise the per-widget registry (`tk/mac/reg.rs`) where it is not
+  AppKit-specific (props, kind, callbacks, destroy hooks) → `tk/reg.rs`.
+- Backend selection: `cfg(target_os = "linux")` → gtk (today
+  `not(macos)`), `macos` → mac, `windows` → win; `gdl` becomes a
+  Linux-only dependency.
+- `tile_core` / `tile_ui` non-UI bits:
+  - `settings::home()` → `USERPROFILE` on Windows; `data_dir()` →
+    `%APPDATA%\TileBoss` (the Flutter app has no Windows build, nothing
+    to share).
+  - `browse::places`: Known Folders (Pictures, Desktop, Downloads,
+    Documents, OneDrive if present) via `SHGetKnownFolderPath`; `drives()`
+    = `GetLogicalDrives` letters with volume labels; no "Computer" root
+    (`/` doesn't exist) — the drive list plays that role; "up" from `C:\`
+    goes to the drive list.
+  - Hidden files: `FILE_ATTRIBUTE_HIDDEN|SYSTEM`, `desktop.ini`,
+    `Thumbs.db`.
+  - `tune_heap` / `trim_heap`: stay no-ops (big Rust allocations already
+    come straight from `VirtualAlloc` via the process heap) — verify with
+    the `mem` script step.
+  - `tk::input::keys()`: Ctrl notation as on Linux (unit test for the
+    Windows case); browser parent folder `Alt+Up` (Explorer's).
+- Type-check from Linux: `rustup target add x86_64-pc-windows-msvc`,
+  `cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings`
+  in `tool/test_all.sh` (no SDK needed to type-check, like the mac target).
+
+Done when Linux matrix and mac CI are unchanged and the Windows target
+type-checks with a stub `tk/win` (every function `todo!()`).
+
+## W1. Skeleton: build, window, CI
+
+- `tool/win/build.sh`: `cargo-xwin` in Docker (the `../setup` recipe,
+  `messense/cargo-xwin` image is already here), x64 and ARM64,
+  `+crt-static`, `/IGNORE:4099`.
+- `app/build.rs` (Windows only): manifest via `embed-manifest`
+  (Common Controls 6, PerMonitorV2 DPI, UTF-8 active code page,
+  `supportedOS`, `asInvoker`), icon + version resource (`.ico` built from
+  the icon PNGs at build time, `llvm-rc` in the xwin image), GUI
+  subsystem (`windows_subsystem = "windows"`; `TB_SCRIPT` logs to a file
+  / `AttachConsole` when started from a console).
+- `tk/win/sys.rs`: message loop on the UI thread; hidden message-only
+  window for `idle_once` from threads (`PostMessage` + queue), `idle_local`,
+  `timeout` (`SetTimer`), `open_uri` / `open_folder` (`ShellExecuteW`),
+  `quit`, toolkit description ("Win32, Windows 11 23H2 (build …)").
+- `tk/win/shell.rs`: main window, page switcher, menu, accelerators.
+  Both chrome prototypes (W2 table: A menu bar + command strip, B single
+  command bar) behind `TB_WIN_CHROME=menubar|commandbar`, so CI
+  screenshots show both; the loser is deleted once one is picked.
+- `.github/workflows/windows.yml`: `windows-2025` and `windows-11-arm`
+  runners — tests, build, `check_pe.sh` (via `llvm-readobj --coff-imports`
+  or `dumpbin /imports`), scripted run, screenshots as artifacts
+  (`win-run-*`). Release job builds both archs with the xwin script on
+  Linux too, so the shipped binary is the cross-built one.
+
+## W2. Widgets
+
+| tk | Win32 |
+|---|---|
+| main window, header bar, view switcher | top-level window, title "name — Tile Boss"; chrome is one of two prototypes (W1), chosen from screenshots: **A** classic menu bar (File, Edit, View, Help) from the tk `Menu` model + a command strip under it (undo/redo left, page switcher Photos / Album / Spreads as a Segmented in the centre); **B** one Windows-11-style command bar (undo/redo, centred switcher, "…" button opening the same `Menu` as a popup menu), closer to the GNOME header bar |
+| app menu + accelerators | `HMENU` + accelerator table (`TranslateAccelerator`); all accelerators per action (Ctrl+Y and Ctrl+Shift+Z both redo); `&` mnemonics |
+| vbox / hbox, expand, align, margins | own container class (`TkBox`) using the shared `tk/layout.rs`; `DeferWindowPos` batches moves |
+| label / markup | own `TkLabel` drawn with DirectWrite: wrap, height-for-width, markup subset (bold, italic, size, dim, colour) → `IDWriteTextLayout` ranges; selectable labels → read-only EDIT |
+| button, icon button, primary | `BUTTON`; icons as glyphs of **Segoe Fluent Icons** (Win11) / **Segoe MDL2 Assets** (Win10), GNOME icon name → codepoint table (like the SF Symbol table); primary = `BS_DEFPUSHBUTTON`; icon buttons owner-drawn (glyph + label, hover/pressed from the theme) |
+| toggle / Segmented / check / switch | toggle = `BS_PUSHLIKE` check; Segmented = owner-drawn linked push-like radios (one rounded pill); check = `BS_AUTOCHECKBOX`; switch = owner-drawn Windows-11 toggle switch (no native one) |
+| spin, scale, entry, dropdown | EDIT + `msctls_updown32` buddy (`UDS_SETBUDDYINT` off, own number parsing for decimals), `msctls_trackbar32` with tick marks (marks → `TBM_SETTIC`), EDIT with cue banner, `COMBOBOX` `CBS_DROPDOWNLIST` |
+| scrolled, paned, frame, separator | own `TkScroll` (WS_VSCROLL/HSCROLL, `SCROLLINFO`, wheel, smooth `ScrollWindowEx`), own `TkPaned` splitter, `TkBox` with border, `SS_ETCHEDHORZ` |
+| group / action_row / *_row | Windows-11-Settings-style cards: rounded filled rectangles drawn by the group container, title + secondary subtitle + trailing control per row |
+| nav_list (browser places) | `SysListView32` report view without header, or own list with selection pill (as mac) |
+| flow / wrap_box | `TkBox` with flow kind (shared layout) |
+| popover_button, menu_button | `WS_POPUP` tool window with drop shadow (`CS_DROPSHADOW`), closes on deactivate/Escape; menu button = `TrackPopupMenuEx` |
+| status page, toast | big glyph + labels; toast = layered fading popup at the window bottom |
+| alert / message | `TaskDialogIndirect` (custom buttons, default, destructive via `TDF_` + shield-less wording, expanded text, owner-modal) |
+| modal_window (browser, prefs, shortcuts, result) | owned top-level window, owner disabled while open, own command strip for header widgets, Escape closes; Preferences titled "Settings" |
+| about | TaskDialog with icon, version, links (`TDF_ENABLE_HYPERLINKS`) |
+| file dialogs | `IFileOpenDialog` (`FOS_ALLOWMULTISELECT`, `FOS_PICKFOLDERS`) / `IFileSaveDialog` with filter specs from `tk::Filter` |
+| progress, spinner, text view | `msctls_progress32` (+ `PBS_MARQUEE` for pulse), spinner = small owner-drawn ring (D2D) or marquee, multiline read-only EDIT |
+| colour scheme | registry `AppsUseLightTheme` + `WM_SETTINGCHANGE("ImmersiveColorSet")`; Light / Dark / System from Preferences |
+
+Fonts: the message font from `SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS)`
+(Segoe UI / Segoe UI Variable), re-created on `WM_DPICHANGED`. All tk
+sizes stay in logical pixels; the backend scales by `GetDpiForWindow / 96`.
+
+## W3. Canvases and input
+
+- `Cr` on Direct2D: `ID2D1HwndRenderTarget` per drawing area (or one
+  `ID2D1DCRenderTarget` per paint, simpler with child HWNDs), paths via
+  `ID2D1PathGeometry`, rounded rects, arcs, clip (layers / axis-aligned
+  clip), dash stroke styles, transforms, `DrawBitmap` with
+  linear / high-quality cubic interpolation, text via `IDWriteTextLayout`.
+  Device-lost (`D2DERR_RECREATE_TARGET`) → recreate target and bitmaps.
+- `Surface` = premultiplied BGRA buffer (RGBA swizzled once) →
+  `ID2D1Bitmap`; offscreen drawing (assembly maps) on a WIC bitmap render
+  target; PNG via the `image` crate as now.
+- Input: `WM_LBUTTONDOWN/MOUSEMOVE/LBUTTONUP` with `SetCapture` → click
+  and drag; `WM_MOUSEWHEEL` / `WM_MOUSEHWHEEL` with high-resolution deltas
+  (precision touchpads send fractions of 120) → smooth zoom; Shift+wheel
+  arrives vertical with `MK_SHIFT` (no remapping, unlike macOS); touchpad
+  pinch arrives as Ctrl+wheel → zoom session; touchscreen pinch/rotate via
+  `WM_GESTURE` (`GID_ZOOM`, `GID_ROTATE`) → same zoom/rotate callbacks;
+  `WM_MOUSELEAVE` via `TrackMouseEvent` for hover; cursors via
+  `WM_SETCURSOR` (grab / grabbing as own `.cur` resources — Windows has no
+  stock open/closed hand); right-click = button 3; `input::mods` from
+  `GetKeyState` of the message being handled.
+- `tk::input::simulate`: post synthetic mouse / wheel messages straight to
+  the target HWND (works in CI without focus, like the mac `sendEvent:`);
+  `tool/win/scripted_run.ps1` repeats the mac checks (drag, scroll,
+  Shift+scroll, Album Alt-drag change the placement).
+- `tk::screenshot`: `PrintWindow(PW_RENDERFULLCONTENT)` into a DIB.
+- Accent colour for canvases: `DwmGetColorizationColor` / registry
+  `AccentColor`, refreshed on `WM_DWMCOLORIZATIONCOLORCHANGED`.
+
+## W4. Windows specifics
+
+- Dark mode: title bar `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)`
+  (documented, 20H1+; attribute 19 before); controls via the uxtheme
+  ordinals Explorer uses (`SetPreferredAppMode` #135,
+  `AllowDarkModeForWindow` #133, `FlushMenuThemes` #136) loaded by
+  `GetProcAddress` and skipped if missing, `SetWindowTheme(L"DarkMode_Explorer"
+  / L"DarkMode_CFD")`, `WM_CTLCOLOR*` brushes; owner-drawn controls read
+  the palette directly. Win11: Mica backdrop (`DWMWA_SYSTEMBACKDROP_TYPE`,
+  22H2+, optional) and rounded corners come free.
+- Documents (decided): every launch is its own process and window, so a
+  double-clicked `.tbalbum` opens in a new window next to any running one
+  (Windows' default; no single-instance code, no IPC). Files arrive via
+  argv only (`on_open_files` needs no later hand-over on Windows).
+  `.tblayout` behaves the same: a new window with that layout as the
+  album template.
+- File association without an installer: Settings → "Open .tbalbum and
+  .tblayout files with Tile Boss" writes `HKCU\Software\Classes` (ProgID
+  with the exe's current path, icon, `SHChangeNotify`), no admin; "Remove"
+  undoes it. Moving the folder breaks the link until it's registered again
+  (the button says so when the registered path differs from the exe's).
+- Keyboard: Delete removes the selection; F1 shortcuts window;
+  Alt+Up / Backspace in the browser; standard Ctrl+C/V/X/A in edits come
+  from the controls.
+- Long paths: manifest `longPathAware`; paths stay `PathBuf` (UTF-16 via
+  std), no `\\?\` handling needed elsewhere.
+
+## W5. Packaging
+
+- `tool/win/build_release.sh` → `TileBoss-<version>-windows-x64.zip` and
+  `-arm64.zip` (portable: exe + LICENSE).
+- Portable zip only (decided): no installer, MSI, Start menu entry or
+  Apps entry. Settings and templates live in `%APPDATA%\TileBoss`, so
+  replacing the exe is the update. File types: see W4.
+- Signing: unsigned builds hit SmartScreen ("More info → Run anyway").
+  Signing follows `../setup/SIGNING-HANDOFF.md` if a certificate becomes
+  available (Azure Trusted Signing is the cheapest route).
+
+## Testing
+
+- Core/model tests run on the Windows runners (paths with drive letters,
+  `browse` places and hidden-attribute tests behind `cfg(windows)`).
+- `TB_SCRIPT` + screenshots on `windows-2025` (Server 2025 ≈ Win11 24H2
+  UI) and `windows-11-arm`; light and dark runs.
+- Final check on a real Windows 11 machine and a Windows 10 22H2 VM
+  (floor + Segoe MDL2 fallback); `vm-tools` may already have a recipe.
+- Wine: optional smoke test from Linux only (Direct2D/DirectWrite under
+  Wine are incomplete, not a gate).
+
+## Estimate
+
+`tk/mac` is ~5.7k lines; `tk/win` should be similar (~5–6k), minus the
+layout/registry code W0 makes shared. Order: W0 → W1 (window + both chrome prototypes +
+empty pages on CI) → W2 widgets page by page (Photos, Album, Spreads,
+Preferences, export) → W3 → W4 → W5, screenshots on CI at every step.
+
+## Risks
+
+- Dark mode in Win32 is half-supported: checkbox / radio / group-box text
+  and some combo parts ignore the dark theme. Mitigation: owner-draw the
+  few control kinds we use in rows (switch, segmented, icon buttons are
+  owner-drawn anyway); worst case ship light-only controls on dark pages
+  until fixed.
+- Undocumented uxtheme ordinals can change; they're optional and looked
+  up at runtime, failing closed to the light theme.
+- No native touchpad rotate on Windows (no DirectManipulation planned):
+  rotate stays Shift+wheel and the UI controls; touchscreens get
+  `WM_GESTURE`.
+- GitHub's `windows-11-arm` runner availability; ARM64 then only
+  cross-built and checked by hand.
+
+## Decisions (2026-12-02)
+
+1. Floor: Windows 10 1809 (decided). It doesn't change how the app looks
+   on Windows 11: all fallbacks are runtime checks.
+2. Window chrome: decided after W1 from prototype screenshots (A menu
+   bar + command strip, B single command bar).
+3. `.tbalbum` and `.tblayout` opened while the app runs: new window (new
+   process). With several windows open there is no right one to send a
+   file to.
+4. Distribution: portable zip only, no MSI.

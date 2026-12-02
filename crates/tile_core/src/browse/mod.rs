@@ -65,6 +65,9 @@ pub fn list_dir(path: &Path, show_hidden: bool) -> Result<DirListing> {
             }
             // Follow symlinks so linked folders and photos show up.
             let meta = fs::metadata(e.path()).ok()?;
+            if !show_hidden && hidden_by_system(&name, &meta) {
+                return None;
+            }
             let is_dir = meta.is_dir();
             if !is_dir && !is_image_name(&name) {
                 return None;
@@ -232,8 +235,34 @@ pub struct UserPlace {
     pub kind: String,
 }
 
-/// Home, Pictures/Desktop/Downloads (XDG names on Linux), mounted drives and
-/// `/`, if present.
+/// Hidden by the system's own convention, besides a leading dot: the
+/// hidden/system attributes and Explorer's `desktop.ini` / `Thumbs.db` on
+/// Windows (the attributes are usually set on those, not always).
+#[cfg(windows)]
+fn hidden_by_system(name: &str, meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
+    meta.file_attributes() & (HIDDEN | SYSTEM) != 0
+        || name.eq_ignore_ascii_case("desktop.ini")
+        || name.eq_ignore_ascii_case("thumbs.db")
+}
+
+#[cfg(not(windows))]
+fn hidden_by_system(_name: &str, _meta: &fs::Metadata) -> bool {
+    false
+}
+
+/// The user's home folder: `HOME`, on Windows `USERPROFILE`.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(var)
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// Home, Pictures/Desktop/Downloads (XDG names on Linux, Known Folders on
+/// Windows), mounted drives (drive letters on Windows) and `/`, if present.
 pub fn user_places() -> Vec<UserPlace> {
     let mut out = Vec::new();
     let mut add = |label: &str, path: std::path::PathBuf, kind: &str| {
@@ -245,10 +274,10 @@ pub fn user_places() -> Vec<UserPlace> {
             });
         }
     };
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = home_dir();
     if let Some(home) = &home {
         add("Home", home.clone(), "home");
-        let dirs = xdg_user_dirs(home);
+        let dirs = user_dirs(home);
         for (key, label, kind) in [
             ("PICTURES", "Pictures", "pictures"),
             ("DESKTOP", "Desktop", "desktop"),
@@ -262,39 +291,147 @@ pub fn user_places() -> Vec<UserPlace> {
             add(label, path, kind);
         }
     }
-    for d in drives() {
-        let label = d
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    for (label, d) in drives() {
         add(&label, d, "drive");
     }
-    add("Computer", std::path::PathBuf::from("/"), "root");
+    // On Windows "/" is the current drive's root, already listed.
+    if !cfg!(windows) {
+        add("Computer", std::path::PathBuf::from("/"), "root");
+    }
     out
 }
 
+#[cfg(not(windows))]
+fn user_dirs(home: &Path) -> Vec<(String, std::path::PathBuf)> {
+    xdg_user_dirs(home)
+}
+
+/// Pictures, Desktop and Downloads from the Known Folders (they may be
+/// moved, e.g. into OneDrive), under the XDG keys `user_places` asks for.
+#[cfg(windows)]
+fn user_dirs(_home: &Path) -> Vec<(String, std::path::PathBuf)> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{
+        FOLDERID_Desktop, FOLDERID_Downloads, FOLDERID_Pictures, SHGetKnownFolderPath,
+    };
+    let mut out = Vec::new();
+    for (key, id) in [
+        ("PICTURES", &FOLDERID_Pictures),
+        ("DESKTOP", &FOLDERID_Desktop),
+        ("DOWNLOAD", &FOLDERID_Downloads),
+    ] {
+        let mut p: windows_sys::core::PWSTR = std::ptr::null_mut();
+        // SAFETY: valid folder id, out-pointer to a PWSTR; the string is
+        // freed with CoTaskMemFree whatever the result (as documented).
+        unsafe {
+            if SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut p) == 0 && !p.is_null() {
+                let len = (0..).take_while(|i| *p.add(*i) != 0).count();
+                let s = std::ffi::OsString::from_wide(std::slice::from_raw_parts(p, len));
+                out.push((key.to_string(), std::path::PathBuf::from(s)));
+            }
+            CoTaskMemFree(p as *const _);
+        }
+    }
+    out
+}
+
+/// Label (the folder name) and path of each of `dirs`.
+#[cfg(not(windows))]
+fn named(dirs: Vec<std::path::PathBuf>) -> Vec<(String, std::path::PathBuf)> {
+    dirs.into_iter()
+        .map(|d| {
+            let label = d
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            (label, d)
+        })
+        .collect()
+}
+
 /// Mounted drives, sorted: `/media/$USER/*` and `/run/media/$USER/*` on Linux.
-#[cfg(not(target_os = "macos"))]
-fn drives() -> Vec<std::path::PathBuf> {
+#[cfg(not(any(target_os = "macos", windows)))]
+fn drives() -> Vec<(String, std::path::PathBuf)> {
     let Ok(user) = std::env::var("USER") else {
         return Vec::new();
     };
-    ["/media", "/run/media"]
-        .iter()
-        .flat_map(|base| sorted_subdirs(&Path::new(base).join(&user)))
-        .collect()
+    named(
+        ["/media", "/run/media"]
+            .iter()
+            .flat_map(|base| sorted_subdirs(&Path::new(base).join(&user)))
+            .collect(),
+    )
+}
+
+/// Drive letters, as Explorer names them ("Photos (D:)", "Local Disk (C:)"
+/// without a label). Network drives aren't asked for their label (a
+/// disconnected one would stall the browser).
+#[cfg(windows)]
+fn drives() -> Vec<(String, std::path::PathBuf)> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+    };
+    const DRIVE_REMOTE: u32 = 4;
+    // SAFETY: no arguments; a bit mask of the existing drive letters.
+    let mask = unsafe { GetLogicalDrives() };
+    let mut out = Vec::new();
+    for i in 0..26u8 {
+        if mask & (1 << i) == 0 {
+            continue;
+        }
+        let letter = (b'A' + i) as char;
+        let root: Vec<u16> = format!("{letter}:\\").encode_utf16().chain([0]).collect();
+        // SAFETY: NUL-terminated root path; the label buffer's length is passed.
+        let label = unsafe {
+            if GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE {
+                String::new()
+            } else {
+                let mut buf = [0u16; 261];
+                let ok = GetVolumeInformationW(
+                    root.as_ptr(),
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    0,
+                );
+                if ok == 0 {
+                    // No medium (empty card reader, DVD drive): not listed.
+                    continue;
+                }
+                let n = buf.iter().position(|c| *c == 0).unwrap_or(0);
+                String::from_utf16_lossy(&buf[..n])
+            }
+        };
+        let name = if label.is_empty() {
+            "Local Disk"
+        } else {
+            &label
+        };
+        out.push((
+            format!("{name} ({letter}:)"),
+            std::path::PathBuf::from(format!("{letter}:\\")),
+        ));
+    }
+    out
 }
 
 /// Mounted drives, sorted: `/Volumes/*` minus the boot volume (a symlink
 /// to `/`, already listed as "Computer").
 #[cfg(target_os = "macos")]
-fn drives() -> Vec<std::path::PathBuf> {
-    sorted_subdirs(Path::new("/Volumes"))
-        .into_iter()
-        .filter(|d| fs::canonicalize(d).map_or(true, |c| c != Path::new("/")))
-        .collect()
+fn drives() -> Vec<(String, std::path::PathBuf)> {
+    named(
+        sorted_subdirs(Path::new("/Volumes"))
+            .into_iter()
+            .filter(|d| fs::canonicalize(d).map_or(true, |c| c != Path::new("/")))
+            .collect(),
+    )
 }
 
 /// Non-hidden entries of `dir`, sorted (unreadable or missing → empty).
+#[cfg(not(windows))]
 fn sorted_subdirs(dir: &Path) -> Vec<std::path::PathBuf> {
     let Ok(rd) = fs::read_dir(dir) else {
         return Vec::new();
@@ -309,6 +446,7 @@ fn sorted_subdirs(dir: &Path) -> Vec<std::path::PathBuf> {
 }
 
 /// Parse `~/.config/user-dirs.dirs` (`XDG_PICTURES_DIR="$HOME/Pictures"`).
+#[cfg_attr(windows, allow(dead_code))]
 fn xdg_user_dirs(home: &Path) -> Vec<(String, std::path::PathBuf)> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
@@ -338,8 +476,18 @@ mod tests {
     #[test]
     fn places_include_existing_home_and_root() {
         let places = user_places();
-        assert!(places.iter().any(|p| p.kind == "root" && p.path == "/"));
-        if let Some(home) = std::env::var_os("HOME") {
+        if cfg!(windows) {
+            // Drive letters instead of "/": at least the system drive.
+            assert!(!places.iter().any(|p| p.kind == "root"));
+            assert!(
+                places
+                    .iter()
+                    .any(|p| p.kind == "drive" && p.label.ends_with(":)") && p.path.len() == 3)
+            );
+        } else {
+            assert!(places.iter().any(|p| p.kind == "root" && p.path == "/"));
+        }
+        if let Some(home) = home_dir() {
             assert!(
                 places
                     .iter()
@@ -403,6 +551,40 @@ mod tests {
         assert!(all.entries.iter().any(|e| e.name == ".hidden"));
         assert!(all.entries.iter().any(|e| e.name == ".secret.jpg"));
         assert!(list_dir(&p.join("missing"), false).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_hidden_attribute_hides() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, SetFileAttributesW};
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        fs::create_dir(p.join("shown")).unwrap();
+        fs::create_dir(p.join("secret")).unwrap();
+        fs::write(p.join("photo.jpg"), b"x").unwrap();
+        let wide: Vec<u16> = p
+            .join("secret")
+            .as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect();
+        // SAFETY: NUL-terminated path of an existing folder.
+        assert_ne!(
+            unsafe { SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_HIDDEN) },
+            0
+        );
+        let names = |all| -> Vec<String> {
+            list_dir(p, all)
+                .unwrap()
+                .entries
+                .into_iter()
+                .map(|e| e.name)
+                .collect()
+        };
+        assert!(!names(false).contains(&"secret".to_string()));
+        assert!(names(false).contains(&"shown".to_string()));
+        assert!(names(true).contains(&"secret".to_string()));
     }
 
     fn write_jpeg(path: &Path, w: u32, h: u32) {

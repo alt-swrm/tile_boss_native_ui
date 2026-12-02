@@ -136,6 +136,14 @@ impl Settings {
         if cfg!(target_os = "macos") {
             return home().join("Library/Application Support/dev.tileboss.tile-boss");
         }
+        // No Flutter build on Windows, nothing to share: the usual roaming folder.
+        if cfg!(windows) {
+            let base = std::env::var_os("APPDATA")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home().join("AppData").join("Roaming"));
+            return base.join("TileBoss");
+        }
         let base = std::env::var_os("XDG_DATA_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
@@ -306,9 +314,7 @@ impl Settings {
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"))
+    tile_core::browse::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// Write via a temporary file and rename, so a crash never leaves half a file.

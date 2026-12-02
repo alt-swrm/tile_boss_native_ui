@@ -14,7 +14,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup default stable
-          rustup target add x86_64-apple-darwin
+          rustup target add x86_64-apple-darwin x86_64-pc-windows-msvc
       - uses: actions/cache@v4
         with:
           path: |
@@ -26,6 +26,8 @@ jobs:
         run: tool/test_all.sh
       - name: Clippy for macOS (type-check only, no SDK needed)
         run: cargo clippy --locked --workspace --target x86_64-apple-darwin -- -D warnings
+      - name: Clippy for Windows (type-check only, no SDK needed)
+        run: cargo clippy --locked --workspace --exclude gdl --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 
   release:
     # glibc 2.31 build in Docker, then the stock-Ubuntu runtime matrix.

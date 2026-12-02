@@ -10,11 +10,16 @@ Rust remake of `../tile_boss` (Flutter). Design and status: `PLAN.md`.
   ones go in `optional { }` and are checked with `<lib>::has::name()`.
   Check signatures against both GTK versions (e.g. `gtk_widget_translate_coordinates`
   takes ints in GTK 3, doubles in GTK 4).
-- Pages use `crates/tile_ui/src/tk` only (works on adw, GTK 4, GTK 3 and
-  AppKit); a new widget kind gets a tk function in `tk/gtk` (all three GTK
-  paths) and in `tk/mac`. Type-check the Mac side from Linux with
-  `cargo clippy --target x86_64-apple-darwin --all-targets -- -D warnings`;
-  it only runs on the macOS CI (`macos.yml`, screenshots as artifacts).
+- Pages use `crates/tile_ui/src/tk` only (works on adw, GTK 4, GTK 3,
+  AppKit and, being written, Win32); a new widget kind gets a tk function in
+  `tk/gtk` (all three GTK paths), `tk/mac` and `tk/win`. Type-check the
+  other sides from Linux with `cargo clippy --target x86_64-apple-darwin`
+  / `--target x86_64-pc-windows-msvc` (`--all-targets -- -D warnings`;
+  `tool/test_all.sh` does both). Mac runs only on the macOS CI (`macos.yml`,
+  screenshots as artifacts); Windows on the `win22_3` VM (see PLAN.md).
+- AppKit and Win32 have no GTK-style layout: both use the shared
+  `tk/layout.rs` (backends implement its `Host` trait); keep it
+  toolkit-free and unit-tested.
 - `tk/mac` must not use APIs newer than macOS 13 (minos 13.0, checked by
   `tool/mac/check_macho.sh`).
 - Pure logic lives in `tile_core` or `tile_ui/src/model` with unit tests.

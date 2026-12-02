@@ -14,91 +14,14 @@ use objc2::runtime::AnyObject;
 use objc2::{Message, msg_send};
 use objc2_app_kit::NSView;
 
-use super::super::{Align, W};
+use super::super::W;
 use super::draw::Cr;
 use super::input::Handlers;
 
 pub type Cb = Rc<dyn Fn()>;
 pub type DrawCb = Rc<dyn Fn(&Cr, f64, f64)>;
 
-/// How a view lays out its children (see `layout.rs`).
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub enum Kind {
-    /// A native control without tk children.
-    #[default]
-    Leaf,
-    Box {
-        vertical: bool,
-        spacing: f64,
-    },
-    /// Children stacked on top of each other, all filling the view.
-    Bin,
-    /// Like a vertical box, drawn as a rounded card with row separators.
-    List,
-    /// Scrolled window: `parts[0]` NSScrollView, `parts[1]` document view.
-    Scroll,
-    /// One visible child at a time.
-    Stack,
-    /// First child fills, the others float at their natural size.
-    Overlay,
-    Flow {
-        homogeneous: bool,
-        col: f64,
-        row: f64,
-        min_line: u32,
-        max_line: u32,
-    },
-    Clamp(f64),
-    /// NSSplitView (the delegate sizes the two panes).
-    Paned {
-        vertical: bool,
-        pos: f64,
-        resize_start: bool,
-    },
-    /// NSButton showing a tk child.
-    Button,
-    Separator {
-        vertical: bool,
-    },
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Props {
-    pub hexpand: Option<bool>,
-    pub vexpand: Option<bool>,
-    pub halign: Align,
-    pub valign: Align,
-    /// top, right, bottom, left
-    pub margin: [f64; 4],
-    /// Inner padding of containers: top, right, bottom, left.
-    pub pad: [f64; 4],
-    pub req: (f64, f64),
-    pub sensitive: bool,
-}
-
-impl Default for Props {
-    fn default() -> Props {
-        Props {
-            hexpand: None,
-            vexpand: None,
-            halign: Align::Fill,
-            valign: Align::Fill,
-            margin: [0.0; 4],
-            pad: [0.0; 4],
-            req: (-1.0, -1.0),
-            sensitive: true,
-        }
-    }
-}
-
-/// Label options (width in characters, wrapping...).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct LabelProps {
-    pub wrap: bool,
-    pub ellipsize: bool,
-    pub width_chars: i32,
-    pub max_width_chars: i32,
-}
+pub use super::super::layout::{Kind, LabelProps, Props};
 
 #[derive(Default)]
 pub struct Entry {

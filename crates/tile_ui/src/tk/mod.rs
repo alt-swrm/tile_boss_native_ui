@@ -2,7 +2,7 @@
 //!
 //! Pages are written once against these functions. The backend picks the
 //! native calls: `gtk` (GTK 3, GTK 4, libadwaita, loaded at runtime) on
-//! Linux, `mac` (AppKit) on macOS. This module holds what all backends
+//! Linux, `mac` (AppKit) on macOS, `win` (Win32) on Windows. This module holds what all backends
 //! share: widget handle, enums, the menu model, the segmented control built
 //! from toggles, and drawing helpers.
 //!
@@ -11,12 +11,13 @@
 
 pub mod draw;
 pub mod input;
+mod layout;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod gtk;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 use gtk as backend;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub use gtk::*;
 
 #[cfg(target_os = "macos")]
@@ -25,6 +26,13 @@ mod mac;
 use mac as backend;
 #[cfg(target_os = "macos")]
 pub use mac::*;
+
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+use win as backend;
+#[cfg(windows)]
+pub use win::*;
 
 /// A native widget handle (owned by its parent in the widget tree).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +121,7 @@ pub const ICON_LANDSCAPE: &str = "tb-landscape-symbolic";
 pub struct Segmented {
     pub widget: W,
     /// The toggle buttons (GTK backend only).
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     buttons: Vec<W>,
 }
 

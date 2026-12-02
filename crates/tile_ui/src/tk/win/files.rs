@@ -1,14 +1,10 @@
-//! File dialogs: the Vista-style common dialogs through `GetOpenFileNameW`
-//! / `GetSaveFileNameW` (Explorer style, no hook: Windows shows the modern
-//! dialog) and `SHBrowseForFolderW` for folders. W2 moves to `IFileDialog`
-//! (folder picker in the same style).
+//! File dialogs: `GetOpenFileNameW` / `GetSaveFileNameW` (Explorer style,
+//! no hook, so Windows shows its modern file dialog) and `IFileOpenDialog`
+//! in folder mode for folders (the old `SHBrowseForFolder` tree is gone).
 
 use windows_sys::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, GetSaveFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST,
     OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
-};
-use windows_sys::Win32::UI::Shell::{
-    BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW,
 };
 
 use super::super::{Filter, W};
@@ -141,27 +137,48 @@ pub fn save(
     }
 }
 
-/// Pick a folder.
-pub fn folder(parent: W, title: &str, _initial: Option<&str>, f: impl Fn(String) + 'static) {
-    let t = wide(title);
-    let bi = BROWSEINFOW {
-        hwndOwner: hwnd(toplevel(parent)),
-        lpszTitle: t.as_ptr(),
-        ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
-        // SAFETY: all-zero is valid for the remaining fields.
-        ..unsafe { std::mem::zeroed() }
+/// Pick a folder: the shell's file dialog in folder mode.
+pub fn folder(parent: W, title: &str, initial: Option<&str>, f: impl Fn(String) + 'static) {
+    match pick_folder(parent, title, initial) {
+        Ok(Some(p)) => f(p),
+        Ok(None) => {}
+        Err(e) => eprintln!("folder dialog: {e}"),
+    }
+}
+
+fn pick_folder(
+    parent: W,
+    title: &str,
+    initial: Option<&str>,
+) -> windows::core::Result<Option<String>> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{
+        FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem,
+        SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
     };
-    // SAFETY: modal; the returned id list is turned into a path and freed.
+    use windows::core::HSTRING;
+    // SAFETY: COM is initialised (STA) on this thread by shell::run; the
+    // dialog is modal and every interface is released when dropped.
     unsafe {
-        let pidl = SHBrowseForFolderW(&bi);
-        if pidl.is_null() {
-            return;
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+        d.SetTitle(&HSTRING::from(title))?;
+        if let Some(dir) = initial.filter(|d| std::path::Path::new(d).is_dir())
+            && let Ok(item) =
+                SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir), None)
+        {
+            d.SetFolder(&item)?;
         }
-        let mut buf = [0u16; 1024];
-        if SHGetPathFromIDListW(pidl, buf.as_mut_ptr()) != 0 {
-            let n = buf.iter().position(|c| *c == 0).unwrap_or(0);
-            f(String::from_utf16_lossy(&buf[..n]));
+        let owner = HWND(hwnd(toplevel(parent)) as _);
+        if d.Show(Some(owner)).is_err() {
+            // Cancelled.
+            return Ok(None);
         }
-        windows_sys::Win32::System::Com::CoTaskMemFree(pidl as *const _);
+        let item = d.GetResult()?;
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        Ok(path)
     }
 }

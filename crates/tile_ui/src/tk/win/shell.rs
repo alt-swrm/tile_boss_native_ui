@@ -1,11 +1,9 @@
 //! Application shell: message loop, actions with Ctrl shortcuts, the main
 //! window, menus, About, screenshots.
 //!
-//! Two layouts of the main window are being compared (`TB_WIN_CHROME`):
-//! - `menubar` (default): a classic menu bar (File, Edit, Help) and a
-//!   command strip under it with undo / redo and the page switcher;
-//! - `commandbar`: one Windows-11-style bar with undo / redo, the page
-//!   switcher and a "…" button opening the menu.
+//! The main window has one Windows-11-style command bar: undo / redo, the
+//! page switcher in the middle and a "…" button opening the app menu
+//! (chosen over a classic menu bar from the W1 prototypes).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -302,11 +300,6 @@ fn append_item(m: HMENU, label: &str, action: &str) {
     unsafe { AppendMenuW(m, MF_STRING, slot_of(action) + FIRST_ID, t.as_ptr()) };
 }
 
-fn separator(m: HMENU) {
-    // SAFETY: our menu.
-    unsafe { AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null()) };
-}
-
 /// Show `menu` at screen point (x, y) and run the chosen action.
 pub(crate) fn popup_menu(owner: W, menu: &Menu, x: i32, y: i32) {
     // SAFETY: a temporary popup menu, destroyed after the (modal) tracking.
@@ -326,63 +319,6 @@ pub(crate) fn popup_menu(owner: W, menu: &Menu, x: i32, y: i32) {
     };
     if id > 0 {
         menu_action(id as usize);
-    }
-}
-
-/// Actions that belong in Help; Settings goes at the end of File.
-const HELP: &[&str] = &["shortcuts", "about"];
-
-/// The classic menu bar: File (the app's items, Settings, Exit), Edit
-/// (Undo, Redo), Help.
-fn menu_bar(menu: &Menu) -> HMENU {
-    fn collect(menu: &Menu, out: &mut Vec<(String, String)>) {
-        for e in &menu.0 {
-            match e {
-                MenuEntry::Item(l, a) => out.push((l.clone(), a.clone())),
-                MenuEntry::Section(_, m) | MenuEntry::Submenu(_, m) => {
-                    out.push((String::new(), String::new()));
-                    collect(m, out);
-                }
-            }
-        }
-    }
-    let mut entries = Vec::new();
-    collect(menu, &mut entries);
-    // SAFETY: menus owned by the bar, which the window owns.
-    unsafe {
-        let bar = CreateMenu();
-        let file = CreatePopupMenu();
-        let mut need_sep = false;
-        let mut any = false;
-        for (label, action) in &entries {
-            if action.is_empty() {
-                need_sep = any;
-            } else if !HELP.contains(&action.as_str()) && action != "preferences" {
-                if need_sep {
-                    separator(file);
-                    need_sep = false;
-                }
-                append_item(file, label, action);
-                any = true;
-            }
-        }
-        separator(file);
-        append_item(file, "Settings", "preferences");
-        separator(file);
-        append_item(file, "Exit", "quit");
-        let edit = CreatePopupMenu();
-        append_item(edit, "Undo", "undo");
-        append_item(edit, "Redo", "redo");
-        let help = CreatePopupMenu();
-        for (label, action) in &entries {
-            if HELP.contains(&action.as_str()) {
-                append_item(help, label, action);
-            }
-        }
-        AppendMenuW(bar, MF_POPUP, file as usize, wide("&File").as_ptr());
-        AppendMenuW(bar, MF_POPUP, edit as usize, wide("&Edit").as_ptr());
-        AppendMenuW(bar, MF_POPUP, help as usize, wide("&Help").as_ptr());
-        bar
     }
 }
 
@@ -414,11 +350,6 @@ pub(crate) fn is_main(win: W) -> bool {
     MAIN.with(|m| m.get()) == win
 }
 
-/// Which main-window layout to show (`TB_WIN_CHROME`).
-fn command_bar() -> bool {
-    std::env::var("TB_WIN_CHROME").is_ok_and(|v| v == "commandbar")
-}
-
 /// Build and show the main window.
 pub fn main_window(spec: MainWindow) -> Shell {
     let stack = super::tkbox(Kind::Stack);
@@ -445,13 +376,12 @@ pub fn main_window(spec: MainWindow) -> Shell {
     let row = hbox(6);
     add(row, start.valign(Align::Center));
     add(row, super::spacer());
-    let bar_menu = command_bar();
-    if bar_menu {
-        let mut menu = spec.menu.clone();
-        menu = menu.section(None, Menu::new().item("Exit", "quit"));
-        let more = super::menu_button("view-more-symbolic", "Menu", menu);
-        add(row, more.valign(Align::Center));
-    }
+    let menu = spec
+        .menu
+        .clone()
+        .section(None, Menu::new().item("Exit", "quit"));
+    let more = super::menu_button("view-more-symbolic", "Menu", menu);
+    add(row, more.valign(Align::Center));
     let bar = super::overlay(row);
     add(bar, seg.widget.halign(Align::Center).valign(Align::Center));
     reg::with(bar, |e| e.p.pad = [6.0, 10.0, 6.0, 10.0]);
@@ -469,10 +399,6 @@ pub fn main_window(spec: MainWindow) -> Shell {
         W::NULL,
     );
     MAIN.with(|m| m.set(win));
-    if !bar_menu {
-        // SAFETY: the window owns the menu from here on.
-        unsafe { SetMenu(hwnd(win), menu_bar(&spec.menu)) };
-    }
     super::on_destroy(win, quit);
     Shell {
         window: win,

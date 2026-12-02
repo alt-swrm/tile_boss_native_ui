@@ -16,6 +16,7 @@ pub use super::super::layout::{Kind, LabelProps, Props};
 use super::draw::Cr;
 use super::hwnd;
 use super::input::Handlers;
+pub use crate::model::markup::Run;
 
 pub type Cb = Rc<dyn Fn()>;
 pub type DrawCb = Rc<dyn Fn(&Cr, f64, f64)>;
@@ -44,8 +45,10 @@ pub enum Role {
     Text,
     /// Drawing area.
     Canvas,
-    /// A widget not written yet (W2): a labelled placeholder.
+    /// A widget not written yet: a labelled placeholder.
     Placeholder,
+    /// Toggle switch (`TkSwitch`, drawn by us).
+    Switch,
 }
 
 #[derive(Default)]
@@ -87,6 +90,12 @@ pub struct Entry {
     pub applied: bool,
     /// Last size (logical px) the widget was given, for size-change checks.
     pub last_size: (f64, f64),
+    /// Labels from markup: runs of one style (empty: plain text).
+    pub runs: Vec<Run>,
+    /// Labels with a Copy menu.
+    pub selectable: bool,
+    /// Icons and buttons with an icon: the GNOME icon name.
+    pub icon_name: String,
 }
 
 thread_local! {

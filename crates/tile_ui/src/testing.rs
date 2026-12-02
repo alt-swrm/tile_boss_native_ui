@@ -12,6 +12,7 @@
 //! | `select:ID[,ID…]` | select pockets on the current spread |
 //! | `assign` | put the selected photo on the selected pockets |
 //! | `pocket:ID` | select a pocket in the album editor |
+//! | `custom-size:ID` | open the custom print size dialog of pocket ID (an alert with a form) |
 //! | `freeform:L\|R` | make a page freeform |
 //! | `spread:N` | show spread N (1-based) |
 //! | `addspread` | add a spread |
@@ -98,6 +99,8 @@ fn next() {
         }
         "assign" => crate::spreads::assign_selected_photo(),
         "pocket" => crate::template::select_pocket(arg),
+        // The custom print size dialog of a pocket (an alert with a form).
+        "custom-size" => crate::template::ask_custom_size(arg),
         "freeform" => crate::template::make_freeform(if arg == "R" {
             crate::model::edit::EditPage::Right
         } else {

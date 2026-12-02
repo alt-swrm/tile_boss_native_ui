@@ -202,6 +202,36 @@ pub fn open_path(path: &str) -> Result<(), String> {
     }
 }
 
+/// Put `text` on the clipboard.
+pub(super) fn copy_text(text: &str) {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{
+        GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
+    };
+    const CF_UNICODETEXT: u32 = 13;
+    let t = wide(text);
+    // SAFETY: a movable global block filled with the NUL-terminated text;
+    // the clipboard owns it after SetClipboardData succeeds.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return;
+        }
+        EmptyClipboard();
+        let h = GlobalAlloc(GMEM_MOVEABLE, t.len() * 2);
+        if !h.is_null() {
+            let p = GlobalLock(h) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(t.as_ptr(), p, t.len());
+                GlobalUnlock(h);
+                SetClipboardData(CF_UNICODETEXT, h as _);
+            }
+        }
+        CloseClipboard();
+    }
+}
+
 /// "Windows 11 (build 26100)" / "Windows 10 (build 19045)"; Server builds
 /// report the client name of the same kernel.
 pub(super) fn windows_version() -> (u32, u32, u32) {

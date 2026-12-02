@@ -12,12 +12,11 @@ use std::collections::HashMap;
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontIndirectW, CreatePen, CreateSolidBrush, DT_CALCRECT, DT_CENTER,
-    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
-    DT_WORDBREAK, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetStockObject, GetTextFaceW,
-    HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect, LOGFONTW, MapWindowPoints, NULL_BRUSH,
-    PAINTSTRUCT, PS_SOLID, ReleaseDC, RoundRect, ScreenToClient, SelectObject, SetBkMode,
-    SetTextColor, SetViewportOrgEx, TRANSPARENT,
+    BeginPaint, CreateFontIndirectW, CreateSolidBrush, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS,
+    DT_LEFT, DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK,
+    DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetStockObject, GetTextFaceW, HBRUSH, HDC,
+    HFONT, HGDIOBJ, InvalidateRect, LOGFONTW, MapWindowPoints, NULL_BRUSH, PAINTSTRUCT, ReleaseDC,
+    ScreenToClient, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -29,26 +28,39 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_SIZE, WM_VSCROLL, WNDCLASSW,
 };
 
+use windows_sys::Win32::Graphics::Gdi::{COLOR_HIGHLIGHT, GetSysColor, SetViewportOrgEx};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_SPACE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CS_DROPSHADOW, DLGC_BUTTON, IDOK, PRF_CLIENT, SendMessageW, WM_CONTEXTMENU, WM_GETDLGCODE,
+    WM_KEYUP, WM_KILLFOCUS, WM_PRINTCLIENT, WM_SETFOCUS,
+};
+
 use super::super::W;
-use super::reg::{self, Kind, Role};
+use super::paint::Buf;
+use super::reg::{self, Kind, Role, Run};
 use super::{hinst, hwnd, layout, ui_scale, wide};
 
 pub const BOX: &str = "TkBox";
 pub const TOP: &str = "TkTop";
 pub const LABEL: &str = "TkLabel";
 pub const CANVAS: &str = "TkCanvas";
+pub const SWITCH: &str = "TkSwitch";
+/// Popovers: like TOP, with a drop shadow.
+pub const POPUP: &str = "TkPopup";
 
 /// Register the window classes (once, at startup).
 pub fn register() {
-    for (name, proc_) in [
-        (BOX, box_proc as WndProc),
-        (TOP, top_proc as WndProc),
-        (LABEL, label_proc as WndProc),
-        (CANVAS, canvas_proc as WndProc),
+    for (name, proc_, style) in [
+        (BOX, box_proc as WndProc, CS_DBLCLKS),
+        (TOP, top_proc as WndProc, CS_DBLCLKS),
+        (POPUP, top_proc as WndProc, CS_DROPSHADOW),
+        (LABEL, label_proc as WndProc, CS_DBLCLKS),
+        (CANVAS, canvas_proc as WndProc, CS_DBLCLKS),
+        (SWITCH, switch_proc as WndProc, 0),
     ] {
         let class = wide(name);
         let wc = WNDCLASSW {
-            style: CS_DBLCLKS,
+            style,
             lpfnWndProc: Some(proc_),
             hInstance: hinst(),
             // SAFETY: stock cursor.
@@ -268,6 +280,38 @@ pub fn font(size: f64, bold: bool, mono: bool, icon: bool) -> HFONT {
     f
 }
 
+/// Coverage (0..255) of glyph `ch` of the icon font drawn centred in a
+/// `side` × `side` px square (grey-scale anti-aliasing).
+pub fn glyph_alpha(ch: char, side: i32) -> Vec<u8> {
+    let mut buf = Buf::new(side, side);
+    buf.fill(0, 0, side, side, 0);
+    let face = icon_face();
+    // SAFETY: LOGFONTW is plain data; the font is deleted below.
+    let f = unsafe {
+        let mut lf: LOGFONTW = std::mem::zeroed();
+        lf.lfHeight = -side;
+        lf.lfQuality = 4; // ANTIALIASED_QUALITY: no colour fringes
+        for (d, s) in lf.lfFaceName.iter_mut().zip(face.iter().take(31)) {
+            *d = *s;
+        }
+        CreateFontIndirectW(&lf)
+    };
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: side,
+        bottom: side,
+    };
+    let fl = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+    draw_text(buf.dc(), &ch.to_string(), f, rgb(255, 255, 255), &mut r, fl);
+    // SAFETY: our font, no longer selected.
+    unsafe { DeleteObject(f as HGDIOBJ) };
+    buf.pixels()
+        .iter()
+        .map(|p| ((p >> 16) & 0xFF).max((p >> 8) & 0xFF).max(p & 0xFF) as u8)
+        .collect()
+}
+
 /// Forget fonts made for another scale (after a DPI change).
 pub fn reset_fonts() {
     FONTS.with(|f| {
@@ -280,12 +324,22 @@ pub fn reset_fonts() {
 
 /// Text size and weight for a widget's style classes (GTK / Adwaita names).
 pub fn label_font(x: W) -> HFONT {
-    let has = |c: &str| reg::has_class(x, c);
-    let b = base_px();
     if reg::role(x) == Role::Icon || reg::has_class(x, "icon-button") {
         let px = reg::get(x, |e| e.icon_px).unwrap_or(16.0);
         return font(px, false, false, true);
     }
+    let (size, bold, mono) = label_style(x);
+    // Markup in one style (one run) applies to the whole label.
+    match reg::get(x, |e| e.runs.first().cloned()).flatten() {
+        Some(run) => font(size * run.scale, bold || run.bold, mono || run.mono, false),
+        None => font(size, bold, mono, false),
+    }
+}
+
+/// Size, bold and monospace from a widget's style classes.
+fn label_style(x: W) -> (f64, bool, bool) {
+    let has = |c: &str| reg::has_class(x, c);
+    let b = base_px();
     let size = if has("title-1") {
         b * 2.0
     } else if has("title-2") {
@@ -298,10 +352,10 @@ pub fn label_font(x: W) -> HFONT {
         b * 1.1
     };
     let bold = has("heading") || has("title") || has("title-1") || has("title-2") || has("title-3");
-    font(size, bold, has("monospace"), false)
+    (size, bold, has("monospace"))
 }
 
-fn label_color(x: W) -> COLORREF {
+pub fn label_color(x: W) -> COLORREF {
     let c = colors();
     let has = |cl: &str| reg::has_class(x, cl);
     // Text on the dark toast card.
@@ -375,9 +429,21 @@ fn offset_in(x: W, of: W) -> (i32, i32) {
     (p.x, p.y)
 }
 
-/// Draw what `x`'s ancestors show at its place into `dc` (x's client
-/// coordinates), then x's own decoration.
-pub fn paint_background(x: W, dc: HDC) {
+fn client_size(x: W) -> (i32, i32) {
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: our window.
+    unsafe { GetClientRect(hwnd(x), &mut r) };
+    (r.right - r.left, r.bottom - r.top)
+}
+
+/// A buffer the size of `x` showing what `x`'s ancestors draw at its
+/// place (page colour, cards, selected rows), then x's own decoration.
+pub fn background(x: W) -> Buf {
     let mut chain = vec![x];
     let mut p = x;
     loop {
@@ -389,139 +455,149 @@ pub fn paint_background(x: W, dc: HDC) {
         chain.push(parent);
         p = parent;
     }
-    let mut rc = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
+    let (cw, ch) = client_size(x);
+    let mut buf = Buf::new(cw, ch);
+    buf.fill(0, 0, cw, ch, colors().page);
+    // Inside a native button (content set with set_button_child): the
+    // button paints its face (theme, state) and covers what's behind it.
+    let button = chain
+        .iter()
+        .position(|a| matches!(reg::role(*a), Role::Button | Role::Toggle));
+    let from = match button {
+        Some(i) => {
+            let b = chain[i];
+            let (ox, oy) = offset_in(b, x);
+            // SAFETY: the button draws its client area into our DC, moved
+            // so its origin lands at its place in `x`.
+            unsafe {
+                SetViewportOrgEx(buf.dc(), ox, oy, std::ptr::null_mut());
+                SendMessageW(
+                    hwnd(b),
+                    WM_PRINTCLIENT,
+                    buf.dc() as usize,
+                    PRF_CLIENT as isize,
+                );
+                SetViewportOrgEx(buf.dc(), 0, 0, std::ptr::null_mut());
+            }
+            i
+        }
+        None => chain.len(),
     };
-    // SAFETY: our window.
-    unsafe { GetClientRect(hwnd(x), &mut rc) };
-    // The top-most ancestor fills with the page colour.
-    // SAFETY: valid DC and rect.
-    unsafe { FillRect(dc, &rc, brush(colors().page)) };
-    for a in chain.iter().rev() {
-        let (ox, oy) = offset_in(*a, x);
-        // SAFETY: shifts the DC origin to `a`'s top-left corner.
-        unsafe { SetViewportOrgEx(dc, ox, oy, std::ptr::null_mut()) };
-        decorate(*a, dc);
+    for a in chain[..from].iter().rev() {
+        if reg::role(*a) == Role::Container || *a == x {
+            let (ox, oy) = offset_in(*a, x);
+            decorate(*a, &mut buf, ox, oy);
+        }
     }
-    // SAFETY: back to x's own origin.
-    unsafe { SetViewportOrgEx(dc, 0, 0, std::ptr::null_mut()) };
+    buf
 }
 
-fn rounded(dc: HDC, r: RECT, radius: i32, fill: COLORREF, border: Option<COLORREF>) {
-    // SAFETY: GDI objects made, selected, restored and deleted here.
-    unsafe {
-        let pen = CreatePen(PS_SOLID, 1, border.unwrap_or(fill));
-        let old_pen = SelectObject(dc, pen as HGDIOBJ);
-        let old_brush = SelectObject(dc, brush(fill) as HGDIOBJ);
-        RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
-        SelectObject(dc, old_brush);
-        SelectObject(dc, old_pen);
-        DeleteObject(pen as HGDIOBJ);
-    }
-}
-
-fn hline(dc: HDC, x0: i32, x1: i32, y: i32, c: COLORREF) {
-    let r = RECT {
-        left: x0,
-        top: y,
-        right: x1,
-        bottom: y + ui_scale().round().max(1.0) as i32,
-    };
-    // SAFETY: valid DC.
-    unsafe { FillRect(dc, &r, brush(c)) };
-}
-
-/// The decoration of one widget (its own client coordinates).
-fn decorate(x: W, dc: HDC) {
+/// The decoration of widget `x`, whose top-left is at (ox, oy) in `buf`.
+fn decorate(x: W, buf: &mut Buf, ox: i32, oy: i32) {
     let c = colors();
-    let mut r = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    // SAFETY: our window.
-    unsafe { GetClientRect(hwnd(x), &mut r) };
+    let (cw, ch) = client_size(x);
     let s = ui_scale();
-    let radius = (8.0 * s) as i32;
+    let line = s.round().max(1.0);
+    let r = (ox as f64, oy as f64, cw as f64, ch as f64);
     match reg::kind(x) {
         Kind::List if reg::has_class(x, "boxed-list") => {
-            rounded(dc, r, radius, c.card, Some(c.card_border));
+            buf.rrect(r, 8.0 * s, Some(c.card), Some((c.card_border, line)));
             // Separators between visible rows.
-            let rows = layout::children(x, false);
-            for row in rows.iter().skip(1) {
-                let (_, oy) = offset_in(*row, x);
-                hline(dc, r.left + 1, r.right - 1, oy, c.separator);
+            for row in layout::children(x, false).iter().skip(1) {
+                let (_, ry) = offset_in(*row, x);
+                let y = oy + ry;
+                buf.fill(ox + 1, y, ox + cw - 1, y + line as i32, c.separator);
             }
         }
         Kind::Separator { vertical } => {
             if vertical {
-                let mid = (r.right - r.left) / 2;
-                let rr = RECT {
-                    left: mid,
-                    top: r.top,
-                    right: mid + s.round().max(1.0) as i32,
-                    bottom: r.bottom,
-                };
-                // SAFETY: valid DC.
-                unsafe { FillRect(dc, &rr, brush(c.separator)) };
+                let mx = ox + cw / 2;
+                buf.fill(mx, oy, mx + line as i32, oy + ch, c.separator);
             } else {
-                hline(dc, r.left, r.right, (r.bottom - r.top) / 2, c.separator);
+                let my = oy + ch / 2;
+                buf.fill(ox, my, ox + cw, my + line as i32, c.separator);
             }
         }
         _ => {}
     }
     if reg::has_class(x, "osd") {
-        rounded(dc, r, radius, c.osd, None);
+        buf.rrect(r, 8.0 * s, Some(c.osd), None);
     }
     if reg::has_class(x, "frame") {
-        rounded(dc, r, (4.0 * s) as i32, bg_color(x), Some(c.card_border));
+        buf.rrect(r, 4.0 * s, Some(bg_color(x)), Some((c.card_border, line)));
     }
-    if reg::get(x, |e| e.selected).unwrap_or(false) {
-        let inset = RECT {
-            left: r.left + (4.0 * s) as i32,
-            top: r.top + (1.0 * s) as i32,
-            right: r.right - (4.0 * s) as i32,
-            bottom: r.bottom - (1.0 * s) as i32,
-        };
-        rounded(dc, inset, (6.0 * s) as i32, c.selected, None);
+    if reg::get(x, |e| e.selected).unwrap_or(false) && reg::role(x) == Role::Container {
+        let inset = (r.0 + 4.0 * s, r.1 + s, r.2 - 8.0 * s, r.3 - 2.0 * s);
+        buf.rrect(inset, 6.0 * s, Some(c.selected), None);
+        // The accent mark of a selected sidebar row (Windows 11 style).
+        let mark = (
+            inset.0 + 1.0 * s,
+            r.1 + r.3 / 2.0 - 8.0 * s,
+            3.0 * s,
+            16.0 * s,
+        );
+        buf.rrect(mark, 1.5 * s, Some(accent_color()), None);
     }
 }
 
 fn paint_box(h: HWND) {
+    let buf = background(w(h));
     // SAFETY: standard WM_PAINT handling on our window.
     unsafe {
         let mut ps: PAINTSTRUCT = std::mem::zeroed();
         let dc = BeginPaint(h, &mut ps);
-        paint_background(w(h), dc);
+        buf.blit(dc);
         EndPaint(h, &ps);
+    }
+}
+
+/// Draw `text` in `font` / `colour` into `r` with DrawText `flags`.
+fn draw_text(dc: HDC, text: &str, f: HFONT, colour: COLORREF, r: &mut RECT, flags: u32) {
+    let t = wide(text);
+    // SAFETY: valid DC; font selected and restored; string length passed.
+    unsafe {
+        let old = SelectObject(dc, f as HGDIOBJ);
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, colour);
+        DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, r, flags);
+        SelectObject(dc, old);
     }
 }
 
 fn paint_label(h: HWND) {
     let x = w(h);
-    // SAFETY: standard WM_PAINT handling on our window.
-    unsafe {
-        let mut ps: PAINTSTRUCT = std::mem::zeroed();
-        let dc = BeginPaint(h, &mut ps);
-        paint_background(x, dc);
-        let (text, xalign, lp, middle) = reg::get(x, |e| {
-            (e.text.clone(), e.xalign, e.label, e.ellipsize_middle)
-        })
-        .unwrap_or_default();
-        let mut r = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
+    let mut buf = background(x);
+    let (cw, ch) = (buf.w, buf.h);
+    let (text, xalign, lp, middle, runs, icon_name) = reg::get(x, |e| {
+        (
+            e.text.clone(),
+            e.xalign,
+            e.label,
+            e.ellipsize_middle,
+            e.runs.clone(),
+            e.icon_name.clone(),
+        )
+    })
+    .unwrap_or_default();
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: cw,
+        bottom: ch,
+    };
+    if reg::role(x) == Role::Icon && icon_name.starts_with("tb-") {
+        // Print orientation: a rounded 2:3 outline.
+        let s = ui_scale();
+        let px = reg::get(x, |e| e.icon_px).unwrap_or(16.0) * s;
+        let (long, short) = (px * 0.85, px * 0.85 * 2.0 / 3.0);
+        let (bw, bh) = if icon_name.starts_with("tb-landscape") {
+            (long, short)
+        } else {
+            (short, long)
         };
-        GetClientRect(h, &mut r);
-        let old = SelectObject(dc, label_font(x) as HGDIOBJ);
-        SetBkMode(dc, TRANSPARENT as i32);
-        SetTextColor(dc, label_color(x));
+        let rect = ((cw as f64 - bw) / 2.0, (ch as f64 - bh) / 2.0, bw, bh);
+        buf.rrect(rect, 2.0 * s, None, Some((label_color(x), 1.5 * s)));
+    } else {
         let mut flags = DT_NOPREFIX;
         flags |= if xalign < 0.25 {
             DT_LEFT
@@ -530,21 +606,143 @@ fn paint_label(h: HWND) {
         } else {
             DT_CENTER
         };
-        if lp.wrap {
-            flags |= DT_WORDBREAK;
-        } else {
-            flags |= DT_SINGLELINE | DT_VCENTER;
-            if middle {
-                flags |= DT_PATH_ELLIPSIS;
-            } else if lp.ellipsize {
-                flags |= DT_END_ELLIPSIS;
+        if runs.len() > 1 {
+            // Mixed styles: the runs side by side on one line.
+            let total: f64 = runs.iter().map(|run| run_size(x, run).0).sum();
+            let s = ui_scale();
+            let free = (cw as f64 - total * s).max(0.0);
+            let mut left = (free * xalign as f64) as i32;
+            for run in &runs {
+                let (rw, _) = run_size(x, run);
+                let mut rr = RECT {
+                    left,
+                    top: 0,
+                    right: left + (rw * s).ceil() as i32,
+                    bottom: ch,
+                };
+                let colour = run_color(x, run);
+                let fl = DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER | DT_LEFT;
+                draw_text(buf.dc(), &run.text, run_font(x, run), colour, &mut rr, fl);
+                left = rr.right;
             }
+        } else {
+            if lp.wrap {
+                flags |= DT_WORDBREAK;
+            } else {
+                flags |= DT_SINGLELINE | DT_VCENTER;
+                if middle {
+                    flags |= DT_PATH_ELLIPSIS;
+                } else if lp.ellipsize {
+                    flags |= DT_END_ELLIPSIS;
+                }
+            }
+            let colour = match runs.first() {
+                Some(run) => run_color(x, run),
+                None => label_color(x),
+            };
+            draw_text(buf.dc(), &text, label_font(x), colour, &mut r, flags);
         }
-        let t = wide(&text);
-        DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut r, flags);
-        SelectObject(dc, old);
+    }
+    // SAFETY: standard WM_PAINT handling on our window.
+    unsafe {
+        let mut ps: PAINTSTRUCT = std::mem::zeroed();
+        let dc = BeginPaint(h, &mut ps);
+        buf.blit(dc);
         EndPaint(h, &ps);
     }
+}
+
+/// The colour of one markup run (insensitive labels stay grey).
+fn run_color(x: W, run: &Run) -> COLORREF {
+    match run.color {
+        Some((r, g, b)) if super::effective_sensitive(x) => rgb(r, g, b),
+        _ => label_color(x),
+    }
+}
+
+/// The font of one markup run of label `x`.
+fn run_font(x: W, run: &Run) -> HFONT {
+    let (size, bold, mono) = label_style(x);
+    font(size * run.scale, bold || run.bold, mono || run.mono, false)
+}
+
+fn run_size(x: W, run: &Run) -> (f64, f64) {
+    text_size(&run.text, run_font(x, run), None)
+}
+
+/// Natural size of label `x` (markup runs included), wrapped at `wrap_w`.
+pub fn label_text_size(x: W, wrap_w: Option<f64>) -> (f64, f64) {
+    let (text, runs) = reg::get(x, |e| (e.text.clone(), e.runs.clone())).unwrap_or_default();
+    if runs.len() > 1 {
+        let sizes: Vec<(f64, f64)> = runs.iter().map(|r| run_size(x, r)).collect();
+        return (
+            sizes.iter().map(|s| s.0).sum(),
+            sizes.iter().map(|s| s.1).fold(0.0, f64::max),
+        );
+    }
+    text_size(&text, label_font(x), wrap_w)
+}
+
+/// Accent colour of the system theme (selection highlight).
+pub fn accent_color() -> COLORREF {
+    // SAFETY: plain query.
+    unsafe { GetSysColor(COLOR_HIGHLIGHT) }
+}
+
+/// A Windows 11 style toggle switch.
+fn paint_switch(h: HWND) {
+    let x = w(h);
+    let mut buf = background(x);
+    let s = ui_scale();
+    let on = reg::get(x, |e| e.selected).unwrap_or(false);
+    let enabled = super::effective_sensitive(x);
+    let focused = super::has_focus(x);
+    let (tw, th) = (40.0 * s, 20.0 * s);
+    let tx = ((buf.w as f64 - tw) / 2.0).floor();
+    let ty = ((buf.h as f64 - th) / 2.0).floor();
+    let grey = rgb(160, 160, 160);
+    if on {
+        let fill = if enabled { accent_color() } else { grey };
+        buf.rrect((tx, ty, tw, th), th / 2.0, Some(fill), None);
+        buf.circle(
+            tx + tw - th / 2.0,
+            ty + th / 2.0,
+            7.0 * s,
+            rgb(255, 255, 255),
+        );
+    } else {
+        let edge = if enabled { rgb(134, 134, 134) } else { grey };
+        buf.rrect(
+            (tx, ty, tw, th),
+            th / 2.0,
+            Some(bg_color(x)),
+            Some((edge, s.max(1.0))),
+        );
+        let knob = if enabled { rgb(93, 93, 93) } else { grey };
+        buf.circle(tx + th / 2.0, ty + th / 2.0, 6.0 * s, knob);
+    }
+    if focused {
+        let o = 3.0 * s;
+        let ring = (tx - o, ty - o, tw + 2.0 * o, th + 2.0 * o);
+        buf.rrect(ring, th / 2.0 + o, None, Some((colors().text, 2.0 * s)));
+    }
+    // SAFETY: standard WM_PAINT handling on our window.
+    unsafe {
+        let mut ps: PAINTSTRUCT = std::mem::zeroed();
+        let dc = BeginPaint(h, &mut ps);
+        buf.blit(dc);
+        EndPaint(h, &ps);
+    }
+}
+
+/// Toggle a switch from the user (click, Space).
+pub fn toggle_switch(x: W) {
+    if !super::effective_sensitive(x) {
+        return;
+    }
+    reg::with(x, |e| e.selected = !e.selected);
+    invalidate(x);
+    reg::fire(x);
 }
 
 // --- Window procedures ----------------------------------------------------------------------
@@ -562,6 +760,8 @@ unsafe extern "system" fn box_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             paint_box(h);
             0
         }
+        // Content of a button: clicks belong to the button.
+        WM_NCHITTEST if super::widgets::in_button(w(h)) => HTTRANSPARENT as LRESULT,
         WM_COMMAND | WM_NOTIFY | WM_HSCROLL | WM_VSCROLL | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
             match super::control_message(w(h), msg, wp, lp) {
                 Some(r) => r,
@@ -617,6 +817,11 @@ unsafe extern "system" fn top_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             mm.ptMinTrackSize = POINT { x: mw, y: mh };
             0
         }
+        WM_COMMAND if lp == 0 && wp & 0xFFFF == IDOK as usize => {
+            // Enter where no button has focus (dialog manager).
+            super::default_button(w(h));
+            0
+        }
         WM_COMMAND if lp == 0 => {
             // Menu item or accelerator: the id is the action slot.
             super::shell::menu_action(wp & 0xFFFF);
@@ -669,7 +874,45 @@ unsafe extern "system" fn label_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             paint_label(h);
             0
         }
-        WM_NCHITTEST => HTTRANSPARENT as LRESULT,
+        // Clicks go through, except on selectable labels (Copy menu).
+        WM_NCHITTEST if !reg::get(w(h), |e| e.selectable).unwrap_or(false) => {
+            HTTRANSPARENT as LRESULT
+        }
+        WM_CONTEXTMENU => {
+            super::widgets::label_menu(w(h), lp);
+            0
+        }
+        // SAFETY: default handling of other messages.
+        _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
+    }
+}
+
+/// Switches: drawn by us; click or Space toggles.
+unsafe extern "system" fn switch_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            paint_switch(h);
+            0
+        }
+        WM_LBUTTONDOWN => {
+            // SAFETY: our window takes focus like a button.
+            unsafe { SetFocus(h) };
+            0
+        }
+        WM_LBUTTONUP => {
+            toggle_switch(w(h));
+            0
+        }
+        WM_KEYUP if wp as u16 == VK_SPACE => {
+            toggle_switch(w(h));
+            0
+        }
+        WM_GETDLGCODE => DLGC_BUTTON as LRESULT,
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            invalidate(w(h));
+            0
+        }
         // SAFETY: default handling of other messages.
         _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
     }

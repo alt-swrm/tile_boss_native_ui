@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::super::layout::{self as shared, Host, Rect};
 use super::super::{POLICY_NEVER, W};
-use super::classes::{self, base_px, label_font, text_size};
+use super::classes::{self, base_px, label_font, label_text_size, text_size};
 use super::reg::{self, Kind, Role};
 use super::{hwnd, ui_scale};
 
@@ -55,7 +55,10 @@ impl Host for Win {
     }
 
     fn centre_vertically(&self, w: W) -> bool {
-        matches!(reg::role(w), Role::Label | Role::Icon | Role::Check)
+        matches!(
+            reg::role(w),
+            Role::Label | Role::Icon | Role::Check | Role::Switch
+        )
     }
 
     fn size(&self, w: W) -> (f64, f64) {
@@ -162,9 +165,9 @@ fn leaf_width(w: W) -> (f64, f64) {
     let p = reg::props(w);
     match reg::role(w) {
         Role::Label | Role::Placeholder => {
-            let (text, lp) = reg::get(w, |e| (e.text.clone(), e.label)).unwrap_or_default();
+            let lp = reg::get(w, |e| e.label).unwrap_or_default();
             let cw = char_width();
-            let full = text_size(&text, label_font(w), None).0.ceil();
+            let full = label_text_size(w, None).0.ceil();
             let mut nat = full;
             if lp.max_width_chars > 0 {
                 nat = nat.min(lp.max_width_chars as f64 * cw);
@@ -194,10 +197,11 @@ fn leaf_width(w: W) -> (f64, f64) {
             (n, n)
         }
         Role::Check => {
-            // An empty label (switches) measures ~0: keep the box itself.
             let n = ideal_size(w).0.max(20.0);
             (n, n)
         }
+        // The track (40) and the focus ring around it.
+        Role::Switch => (48.0, 48.0),
         Role::Edit => {
             let wc = reg::get(w, |e| e.label.width_chars).unwrap_or(0);
             let n = if wc > 0 {
@@ -226,9 +230,9 @@ fn leaf_width(w: W) -> (f64, f64) {
 fn leaf_height(w: W, width: f64) -> (f64, f64) {
     match reg::role(w) {
         Role::Label | Role::Placeholder => {
-            let (text, wrap) = reg::get(w, |e| (e.text.clone(), e.label.wrap)).unwrap_or_default();
+            let wrap = reg::get(w, |e| e.label.wrap).unwrap_or_default();
             let h = if wrap {
-                text_size(&text, label_font(w), Some(width.max(1.0))).1
+                label_text_size(w, Some(width.max(1.0))).1
             } else {
                 line_height(w)
             }
@@ -248,6 +252,7 @@ fn leaf_height(w: W, width: f64) -> (f64, f64) {
             let n = ih.max(line_height(w));
             (n, n)
         }
+        Role::Switch => (28.0, 28.0),
         Role::Edit | Role::UpDown => {
             let n = (line_height(w) + 12.0).max(30.0);
             (n, n)

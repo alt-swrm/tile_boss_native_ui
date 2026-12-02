@@ -61,7 +61,11 @@ pub fn show() {
     tk::add(picker, size_row);
     let (hidden_row, _) = tk::switch_row(
         "Show hidden files",
-        "Folders and files whose names start with a dot",
+        if cfg!(windows) {
+            "Folders and files marked hidden or system"
+        } else {
+            "Folders and files whose names start with a dot"
+        },
         s.picker.show_hidden,
         |v| change(|s| s.picker.show_hidden = v),
     );

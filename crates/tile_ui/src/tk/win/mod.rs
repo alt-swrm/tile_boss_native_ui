@@ -15,6 +15,7 @@ pub mod sys;
 
 mod classes;
 mod layout;
+mod paint;
 mod reg;
 mod widgets;
 
@@ -344,6 +345,11 @@ fn apply_sensitive(w: W) {
         let on = effective_sensitive(x);
         match reg::role(x) {
             Role::Container | Role::Label | Role::Icon | Role::Placeholder => x.redraw(),
+            // SAFETY: our window; drawn greyed by us.
+            Role::Switch => unsafe {
+                EnableWindow(hwnd(x), on as i32);
+                x.redraw();
+            },
             // SAFETY: our control.
             _ => unsafe {
                 if (IsWindowEnabled(hwnd(x)) != 0) != on {
@@ -379,8 +385,12 @@ pub fn set_class(w: W, c: &str, on: bool) {
 /// Apply the look of the style classes a widget has.
 fn restyle(w: W) {
     match reg::role(w) {
-        Role::Label | Role::Icon | Role::Placeholder => changed(),
+        Role::Label | Role::Icon | Role::Placeholder | Role::Switch => changed(),
         Role::Container => {}
+        Role::Button => {
+            set_font(w, classes::label_font(w));
+            widgets::set_button_image(w);
+        }
         _ => set_font(w, classes::label_font(w)),
     }
     w.redraw();
@@ -1119,6 +1129,7 @@ pub fn modal_window(parent: W, title: &str, width: i32, height: i32) -> (W, W, W
     };
     let win = new_window(title, width as f64, height as f64, root, toplevel(parent));
     MODALS.with(|m| m.borrow_mut().push(win));
+    reg::with(win, |e| e.parts.push(header.0 as usize));
     (win, header, content)
 }
 
@@ -1134,6 +1145,19 @@ pub fn present(win: W) {
     let first = !reg::get(win, |e| e.applied).unwrap_or(true);
     if first {
         reg::with(win, |e| e.applied = true);
+        // A modal window whose header row got no buttons: no empty strip.
+        let header = reg::part(win, 1);
+        if !header.is_null() && reg::exists(header) {
+            let empty = [0, 1]
+                .iter()
+                .all(|i| reg::kids(reg::part(header, *i)).is_empty());
+            if empty {
+                header.visible(false);
+                if let Some(sep) = reg::kids(reg::kids(win)[0]).get(1) {
+                    sep.visible(false);
+                }
+            }
+        }
         let [w, h, ..] = reg::get(win, |e| e.num).unwrap_or_default();
         let k = ui_scale();
         let root = reg::kids(win).first().copied();
@@ -1311,8 +1335,83 @@ pub fn alert(
     extra: Option<W>,
     f: impl Fn(&str) + 'static,
 ) {
-    let id = widgets::task_dialog(toplevel(parent), heading, body, responses, extra);
+    if let Some(extra) = extra {
+        alert_window(parent, heading, body, responses, extra, f);
+        return;
+    }
+    let id = widgets::task_dialog(toplevel(parent), heading, body, responses);
     f(&id);
+}
+
+/// An alert with extra widgets (a task dialog can't hold them): a small
+/// dialog window, heading, body, the widgets, buttons (affirmative first,
+/// as Windows orders them). Escape and the close button answer with the
+/// first response; `f` runs before the window goes, so it can read the
+/// extra widgets.
+fn alert_window(
+    parent: W,
+    heading: &str,
+    body: &str,
+    responses: &[(&str, &str, Appearance)],
+    extra: W,
+    f: impl Fn(&str) + 'static,
+) {
+    let f: Rc<dyn Fn(&str)> = Rc::new(f);
+    let done = Rc::new(Cell::new(false));
+    let root = vbox(12).margin(20);
+    add(root, label(heading).class("title-3").xalign(0.0).wrap());
+    if !body.is_empty() {
+        add(root, label(body).xalign(0.0).wrap());
+    }
+    add(root, extra);
+    let buttons = hbox(8).halign(Align::End).margins(8, 0, 0, 0);
+    add(root, buttons);
+    let win = new_window("Tile Boss", -1.0, -1.0, root, toplevel(parent));
+    // A dialog frame: no resizing, minimizing or maximizing.
+    // SAFETY: our window's style bits.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd(win), GWL_STYLE) as u32;
+        let style = style & !(WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+        SetWindowLongPtrW(hwnd(win), GWL_STYLE, style as isize);
+    }
+    MODALS.with(|m| m.borrow_mut().push(win));
+    for (id, text, look) in responses.iter().rev() {
+        let (id, f, done) = (id.to_string(), f.clone(), done.clone());
+        let answer = move || {
+            if !done.replace(true) {
+                f(&id);
+                close(win);
+            }
+        };
+        let b = if *look == Appearance::Suggested {
+            primary_button(text, answer)
+        } else {
+            button(text, answer)
+        };
+        add(buttons, b.size(88, -1));
+    }
+    let cancel = responses.first().map_or("close", |r| r.0).to_string();
+    on_destroy(win, move || {
+        if !done.replace(true) {
+            f(&cancel);
+        }
+    });
+    close_on_escape(win);
+    present(win);
+}
+
+/// Enter outside a button (IDOK from the dialog manager): click the
+/// window's suggested button, if it has one that can be clicked.
+pub(crate) fn default_button(win: W) {
+    let b = reg::subtree(win).into_iter().find(|x| {
+        reg::role(*x) == Role::Button
+            && reg::has_class(*x, "suggested-action")
+            && x.is_visible()
+            && effective_sensitive(*x)
+    });
+    if let Some(b) = b {
+        reg::fire(b);
+    }
 }
 
 /// A message with one OK button.

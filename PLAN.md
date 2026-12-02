@@ -498,6 +498,43 @@ Fonts: the message font from `SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS
 (Segoe UI / Segoe UI Variable), re-created on `WM_DPICHANGED`. All tk
 sizes stay in logical pixels; the backend scales by `GetDpiForWindow / 96`.
 
+**W2 status (2026-12-02): done (commandbar chosen).** The menu-bar
+prototype is gone; the main window has the command bar with the "…" menu.
+- Own windows paint double-buffered into a bitmap (`tk/win/paint.rs`)
+  with anti-aliased shapes (signed distance per pixel): rounded cards,
+  selected sidebar rows with the accent mark, toasts, frames.
+- Switch: own `TkSwitch` window drawn in the Windows 11 style (accent
+  track, focus ring, Space / click / row click toggle).
+- Icon + text buttons: native buttons with the glyph as their image
+  (`BCM_SETIMAGELIST`, six states, grey when disabled, rebuilt on DPI
+  change), so hover / focus / keyboard stay native. Content set with
+  `set_button_child` (pocket chips) is painted over the button's own face
+  (`WM_PRINTCLIENT`, repainted with the button) and passes clicks through.
+- Print orientation icons (`tb-portrait` / `tb-landscape`) drawn as 2:3
+  outlines; `document-open` uses the Import glyph (the Fluent OpenFile
+  glyph looked wrong on Windows 11).
+- Markup: `model::markup` (Pango subset, unit-tested) → one style for the
+  whole label (colour / size / bold), mixed styles side by side on a line.
+- Selectable labels: right click → Copy (clipboard).
+- Alerts with extra widgets (custom print size): a small dialog window
+  (heading, body, widgets, affirmative button first; Escape / close =
+  first response, the callback runs before the widgets go). Enter outside
+  a button clicks the window's suggested button. Script step
+  `custom-size:ID` opens it.
+- Modal windows without header buttons (Settings) drop the empty strip.
+- Popovers: own class with drop shadow, Escape closes, a click on the
+  button of an open popover closes it.
+- Folder picker: `IFileOpenDialog` with `FOS_PICKFOLDERS` (the `windows`
+  crate for COM; W3 uses it for Direct2D / DirectWrite / WIC). Open / save
+  stay on `GetOpenFileName` / `GetSaveFileName`, which show the same
+  modern dialog.
+- Settings: "Show hidden files" explains Windows' hidden / system marks.
+- Left as is (fine in screenshots, revisit if needed): Segmented =
+  linked push-like buttons (not one drawn pill), toast without fade,
+  scrolling without smooth animation, About without links, spinner =
+  marquee bar. Clicks were checked by reasoning and scripted steps, not
+  yet by real mouse input on the VM (W3 brings input simulation).
+
 ## W3. Canvases and input
 
 - `Cr` on Direct2D: `ID2D1HwndRenderTarget` per drawing area (or one

@@ -1515,6 +1515,13 @@ fn describe(p: &PrintSize) -> String {
     format!("{} ({}×{})", p.label, mm(p.short_mm), mm(p.long_mm))
 }
 
+/// Scripted runs: the custom print size dialog of pocket `id`.
+pub fn ask_custom_size(id: &str) {
+    if let Some(spec) = edit::spec_at(&template(), id) {
+        custom_size(id, spec);
+    }
+}
+
 /// Ask for a custom print size for pocket `id`.
 fn custom_size(id: &str, spec: SlotSpec) {
     let label = tk::entry(&spec.print.label, "Label (folder name)", |_| {});

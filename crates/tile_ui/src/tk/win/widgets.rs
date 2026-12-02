@@ -29,25 +29,6 @@ pub fn label(text: &str) -> W {
     new_label(text, Role::Label)
 }
 
-/// Pango markup as plain text (tags dropped, entities decoded).
-fn strip_markup(m: &str) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
-    for c in m.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' if in_tag => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
-}
-
 pub fn markup(m: &str) -> W {
     let l = label("");
     set_markup(l, m);
@@ -55,17 +36,31 @@ pub fn markup(m: &str) -> W {
 }
 
 pub fn set_text(l: W, text: &str) {
-    let same = reg::get(l, |e| e.text == text).unwrap_or(true);
+    let same = reg::get(l, |e| e.text == text && e.runs.is_empty()).unwrap_or(true);
     if !same {
-        reg::with(l, |e| e.text = text.to_string());
+        reg::with(l, |e| {
+            e.text = text.to_string();
+            e.runs.clear();
+        });
         l.redraw();
         changed();
     }
 }
 
-/// Markup subset: shown as plain text for now (W2 draws the styles).
+/// Pango markup subset (`model::markup`): one style colours / sizes the
+/// whole label, mixed styles are drawn side by side on one line.
 pub fn set_markup(l: W, m: &str) {
-    set_text(l, &strip_markup(m));
+    let runs = crate::model::markup::parse(m);
+    let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+    let same = reg::get(l, |e| e.text == text && e.runs == runs).unwrap_or(true);
+    if !same {
+        reg::with(l, |e| {
+            e.text = text;
+            e.runs = runs;
+        });
+        l.redraw();
+        changed();
+    }
 }
 
 impl W {
@@ -97,8 +92,9 @@ impl W {
         self
     }
 
-    /// Selectable text: needs an edit control (W2); plain label for now.
+    /// Selectable text: a right click offers Copy.
     pub fn selectable(self) -> W {
+        reg::with(self, |e| e.selectable = true);
         self
     }
 
@@ -156,7 +152,7 @@ fn glyph(name: &str) -> char {
         "document-send" => 0xE724,
         "document-save" => 0xE74E,
         "document-print" => 0xE749,
-        "document-open" => 0xE8E5,
+        "document-open" => 0xE8B5,
         "tb-portrait" => 0xE7C3,
         "tb-landscape" => 0xE7C4,
         _ => 0xE783,
@@ -166,7 +162,10 @@ fn glyph(name: &str) -> char {
 
 pub fn icon(name: &str, px: i32) -> W {
     let l = new_label(&glyph(name).to_string(), Role::Icon);
-    reg::with(l, |e| e.icon_px = px as f64);
+    reg::with(l, |e| {
+        e.icon_px = px as f64;
+        e.icon_name = name.to_string();
+    });
     l
 }
 
@@ -201,9 +200,74 @@ pub fn primary_button(text: &str, f: impl Fn() + 'static) -> W {
     b
 }
 
-/// A button with an icon and a label (the label only for now; W2 draws both).
-pub fn icon_text_button(_icon_name: &str, text: &str, f: impl Fn() + 'static) -> W {
-    button(text, f)
+/// A button with an icon and a label (the glyph as the button's image).
+pub fn icon_text_button(icon_name: &str, text: &str, f: impl Fn() + 'static) -> W {
+    let b = button(text, f);
+    reg::with(b, |e| e.icon_name = icon_name.to_string());
+    set_button_image(b);
+    b
+}
+
+/// Give a button the glyph of its icon name as image, in six states
+/// (normal, hot, pressed, disabled, default, stylus hot); called again
+/// after a DPI change.
+pub(crate) fn set_button_image(b: W) {
+    use windows_sys::Win32::UI::Controls::{
+        BCM_GETIMAGELIST, BCM_SETIMAGELIST, BUTTON_IMAGELIST, BUTTON_IMAGELIST_ALIGN_LEFT,
+        ILC_COLOR32, ImageList_Add, ImageList_Create, ImageList_Destroy,
+    };
+    let name = reg::get(b, |e| e.icon_name.clone()).unwrap_or_default();
+    if name.is_empty() {
+        return;
+    }
+    let k = super::ui_scale();
+    let side = (16.0 * k).round() as i32;
+    let alpha = super::classes::glyph_alpha(glyph(&name), side);
+    let normal = super::classes::colors().text;
+    let off = super::classes::rgb(160, 160, 160);
+    let mut strip = super::paint::Buf::new(side * 6, side);
+    {
+        let px = strip.pixels();
+        for (state, c) in [normal, normal, normal, off, normal, normal]
+            .iter()
+            .enumerate()
+        {
+            let (r, g, bl) = (c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF);
+            for y in 0..side {
+                for x in 0..side {
+                    let a = alpha[(y * side + x) as usize] as u32;
+                    // Premultiplied ARGB.
+                    px[(y * side * 6 + state as i32 * side + x) as usize] =
+                        (a << 24) | ((r * a / 255) << 16) | ((g * a / 255) << 8) | (bl * a / 255);
+                }
+            }
+        }
+    }
+    let bmp = strip.into_bitmap();
+    // SAFETY: a new image list owning a copy of the strip; the button uses
+    // it from now on, the previous one is destroyed after the switch.
+    unsafe {
+        let list = ImageList_Create(side, side, ILC_COLOR32, 6, 0);
+        ImageList_Add(list, bmp, std::ptr::null_mut());
+        windows_sys::Win32::Graphics::Gdi::DeleteObject(bmp as _);
+        let mut old: BUTTON_IMAGELIST = std::mem::zeroed();
+        SendMessageW(hwnd(b), BCM_GETIMAGELIST, 0, &mut old as *mut _ as isize);
+        let bil = BUTTON_IMAGELIST {
+            himl: list,
+            margin: windows_sys::Win32::Foundation::RECT {
+                left: 0,
+                top: 0,
+                right: (4.0 * k) as i32,
+                bottom: 0,
+            },
+            uAlign: BUTTON_IMAGELIST_ALIGN_LEFT,
+        };
+        SendMessageW(hwnd(b), BCM_SETIMAGELIST, 0, &bil as *const _ as isize);
+        if old.himl != 0 {
+            ImageList_Destroy(old.himl);
+        }
+    }
+    changed();
 }
 
 /// A flat icon button with a tooltip.
@@ -253,14 +317,68 @@ pub fn set_button_child(b: W, child: W) {
         e.p.pad = [4.0, 8.0, 4.0, 8.0];
     });
     adopt(b, child, false);
+    // SAFETY: subclass id 1 on our button; removed with the window.
+    unsafe {
+        windows_sys::Win32::UI::Shell::SetWindowSubclass(hwnd(b), Some(button_subclass), 1, 0);
+    }
     changed();
 }
 
+/// A button with content windows: when the button repaints (hover,
+/// press, focus), its content repaints on the new face too.
+unsafe extern "system" fn button_subclass(
+    h: HWND,
+    msg: u32,
+    wp: usize,
+    lp: isize,
+    _id: usize,
+    _data: usize,
+) -> isize {
+    use windows_sys::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_INVALIDATE, RedrawWindow};
+    // SAFETY: default processing first, then children of our button.
+    unsafe {
+        let r = windows_sys::Win32::UI::Shell::DefSubclassProc(h, msg, wp, lp);
+        if msg == WM_PAINT {
+            for k in reg::kids(wh(h)) {
+                RedrawWindow(
+                    hwnd(k),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    RDW_INVALIDATE | RDW_ALLCHILDREN,
+                );
+            }
+        }
+        r
+    }
+}
+
+/// Is `w` inside a native button (content set with `set_button_child`)?
+pub(crate) fn in_button(mut w: W) -> bool {
+    while !w.is_null() && reg::exists(w) {
+        if matches!(reg::role(w), Role::Button | Role::Toggle) {
+            return true;
+        }
+        // SAFETY: parent of our window.
+        w = wh(unsafe { GetParent(hwnd(w)) });
+    }
+    false
+}
+
 fn set_state(b: W, on: bool) {
+    if reg::role(b) == Role::Switch {
+        if reg::get(b, |e| e.selected != on).unwrap_or(false) {
+            reg::with(b, |e| e.selected = on);
+            b.redraw();
+        }
+        return;
+    }
     send(b, BM_SETCHECK, if on { 1 } else { 0 }, 0);
 }
 
 fn state_of(b: W) -> bool {
+    if reg::role(b) == Role::Switch {
+        return reg::get(b, |e| e.selected).unwrap_or(false);
+    }
     send(b, BM_GETCHECK, 0, 0) == 1
 }
 
@@ -301,9 +419,21 @@ pub fn check_active(b: W) -> bool {
     state_of(b)
 }
 
-/// A switch: a check box for now (W2 draws a Windows 11 toggle switch).
+/// A Windows 11 style toggle switch (drawn by us).
 pub fn switch(active: bool, f: impl Fn(bool) + 'static) -> W {
-    check("", active, f)
+    let s = make(
+        super::classes::SWITCH,
+        "",
+        WS_TABSTOP,
+        0,
+        Kind::Leaf,
+        Role::Switch,
+    );
+    reg::with(s, |e| {
+        e.selected = active;
+        e.action = Some(Rc::new(move || f(state_of(s))));
+    });
+    s
 }
 
 pub fn set_switch(s: W, v: bool) {
@@ -316,9 +446,45 @@ pub(crate) fn activate_row(row: W) -> bool {
     if w.is_null() || !super::effective_sensitive(w) {
         return false;
     }
-    set_state(w, !state_of(w));
-    reg::fire(w);
+    if reg::role(w) == Role::Switch {
+        super::classes::toggle_switch(w);
+    } else {
+        set_state(w, !state_of(w));
+        reg::fire(w);
+    }
     true
+}
+
+/// Right click on a selectable label: Copy.
+pub(crate) fn label_menu(l: W, lp: isize) {
+    let (mut x, mut y) = (
+        (lp & 0xFFFF) as u16 as i16 as i32,
+        ((lp >> 16) & 0xFFFF) as u16 as i16 as i32,
+    );
+    if lp == -1 {
+        // From the keyboard: at the label.
+        let r = super::classes::window_rect(l);
+        (x, y) = (r.left, r.bottom);
+    }
+    // SAFETY: a temporary popup menu, destroyed after tracking.
+    let id = unsafe {
+        let m = CreatePopupMenu();
+        AppendMenuW(m, MF_STRING, 1, wide("Copy").as_ptr());
+        let id = TrackPopupMenuEx(
+            m,
+            TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+            x,
+            y,
+            hwnd(super::toplevel(l)),
+            std::ptr::null(),
+        );
+        DestroyMenu(m);
+        id
+    };
+    if id == 1 {
+        let text = reg::get(l, |e| e.text.clone()).unwrap_or_default();
+        sys::copy_text(&text);
+    }
 }
 
 /// Mutually exclusive choices: linked push-like buttons.
@@ -807,8 +973,8 @@ pub fn popover_button(icon_name: &str, text: &str, content: W) -> W {
 
 /// A borderless popup window (owned by the button's window) holding `root`.
 fn make_popup(b: W, root: W) -> W {
-    let class = wide(super::classes::TOP);
-    // SAFETY: a popup of our top-level class, owned by the button's window.
+    let class = wide(super::classes::POPUP);
+    // SAFETY: a popup of our popup class, owned by the button's window.
     let h = unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT,
@@ -829,12 +995,35 @@ fn make_popup(b: W, root: W) -> W {
     super::WINDOWS.with(|l| l.borrow_mut().push(win));
     adopt(win, root, false);
     POPUPS.with(|p| p.borrow_mut().push((b, win)));
+    super::input::on_key(win, move |key, _| {
+        if key == crate::tk::input::KEY_ESCAPE && win.is_visible() {
+            win.visible(false);
+            true
+        } else {
+            false
+        }
+    });
     win
+}
+
+thread_local! {
+    /// When a popup last closed by losing activation (ms tick count).
+    static POPUP_CLOSED: Cell<u64> = const { Cell::new(0) };
+}
+
+fn ticks() -> u64 {
+    // SAFETY: plain query.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
 }
 
 fn show_popup(b: W, win: W) {
     if win.is_visible() {
         win.visible(false);
+        return;
+    }
+    // A click on the button of an open popup closes it (the popup hides
+    // on deactivation just before the click arrives): don't reopen.
+    if ticks().saturating_sub(POPUP_CLOSED.with(|c| c.get())) < 250 {
         return;
     }
     let root = reg::kids(win).first().copied().unwrap_or(W::NULL);
@@ -862,8 +1051,9 @@ fn show_popup(b: W, win: W) {
 
 /// A window lost activation: popups close.
 pub(crate) fn popup_deactivated(win: W) {
-    if POPUPS.with(|p| p.borrow().iter().any(|(_, w)| *w == win)) {
+    if POPUPS.with(|p| p.borrow().iter().any(|(_, w)| *w == win)) && win.is_visible() {
         win.visible(false);
+        POPUP_CLOSED.with(|c| c.set(ticks()));
     }
 }
 
@@ -960,11 +1150,7 @@ pub(crate) fn task_dialog(
     heading: &str,
     body: &str,
     responses: &[(&str, &str, Appearance)],
-    extra: Option<W>,
 ) -> String {
-    if extra.is_some() {
-        eprintln!("tk/win: alert extra content not shown yet (W2)");
-    }
     let labels: Vec<Vec<u16>> = responses.iter().map(|r| wide(&button_text(r.1))).collect();
     // Windows puts the affirmative button first; GTK lists it last.
     let buttons: Vec<TASKDIALOG_BUTTON> = (0..responses.len())

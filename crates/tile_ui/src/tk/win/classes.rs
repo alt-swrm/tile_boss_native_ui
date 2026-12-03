@@ -1018,6 +1018,8 @@ unsafe extern "system" fn canvas_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             super::draw::paint_canvas(h);
             0
         }
+        // Content of a button (e.g. a thumbnail): clicks belong to the button.
+        WM_NCHITTEST if super::widgets::in_button(w(h)) => HTTRANSPARENT as LRESULT,
         // Keys go to the canvas's key handlers (arrows included).
         WM_GETDLGCODE => (DLGC_WANTARROWS | DLGC_WANTCHARS) as LRESULT,
         _ => match super::input::canvas_message(w(h), msg, wp, lp) {
